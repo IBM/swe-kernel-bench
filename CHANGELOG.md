@@ -1,13 +1,13 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+Notable changes to the project are recorded here.
 
-## [Unreleased]
+## Unreleased
 
-## [0.0.1] - 2019-02-15
+### Changed
 
-### Added
-- Added a changelog
-
-[unreleased]: https://github.com/ibm/repo-template/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/ibm/repo-template/releases/tag/v0.0.1
+- Replaced repository-template documentation with project information and
+  contribution guidance.
+- Identified the project maintainer and private reporting contacts.
+- Documented the software, benchmark-data, and upstream task licensing scopes.
+- Removed the unrelated Ruby/Travis CI example.
