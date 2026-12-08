@@ -36,10 +36,16 @@ Signed-off-by: Your Name <your.email@example.com>
 
 ## Licenses and attribution
 
-Original project software follows the [Apache License 2.0](LICENSE). Preserve
-existing copyright notices, licenses, and attribution when changing or adding
-upstream-derived material. Benchmark tasks may use different upstream licenses;
-do not replace those notices with a blanket Apache-2.0 header.
+Original project software follows the [Apache License 2.0](LICENSE).
+IBM-authored benchmark metadata, release manifests, reference results, and the
+task format specification use
+[Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
+
+Preserve existing copyright notices, licenses, and attribution when changing
+or adding upstream-derived material. Task code retains its applicable upstream
+licenses; do not replace those notices with a blanket Apache-2.0 header. Include
+the source repository, revision, applicable licenses, and required attribution
+for upstream-derived task contributions.
 
 ## Community and communication
 

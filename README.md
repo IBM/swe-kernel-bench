@@ -20,6 +20,12 @@ The project is maintained by [@matanor](https://github.com/matanor). See
 
 ## License
 
-Project software is licensed under [Apache License 2.0](LICENSE). Benchmark
-tasks may retain their upstream licenses; applicable licenses, notices, and
-attribution will accompany the task release.
+Project software is licensed under [Apache License 2.0](LICENSE).
+
+IBM-authored benchmark metadata, release manifests, reference results, and the
+task format specification are licensed under
+[Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
+
+Task code retains its applicable upstream licenses. The task release will
+identify each task's source repository, revision, applicable licenses, and
+required attribution notices.
