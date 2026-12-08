@@ -18,6 +18,20 @@ The project is maintained by [@matanor](https://github.com/matanor). See
 [SECURITY.md](SECURITY.md) for private vulnerability reporting, and
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
 
+## Tests
+
+The repository includes one mocked test to demonstrate CI before the package
+import. Run it locally with:
+
+```sh
+python -m pip install pytest
+python -m pytest --tb=short tests
+```
+
+`.travis.yml` configures these tests on Python 3.11. Automated pull-request builds
+require this repository to be enabled in Travis CI with pull-request builds
+turned on.
+
 ## License
 
 Project software is licensed under [Apache License 2.0](LICENSE).

@@ -1,8 +1,9 @@
 # Contributing
 
 We welcome focused contributions to SWE-KERNEL-BENCH. The repository is being
-prepared for its initial release; package setup and test instructions will
-accompany the initial import.
+prepared for its initial release. See the [current CI smoke test](README.md#tests)
+for local test instructions; package setup and task-specific test instructions
+will accompany the initial import.
 
 ## Proposing a change
 

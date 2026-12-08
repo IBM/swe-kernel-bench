@@ -1,0 +1,13 @@
+# Copyright IBM Corp. 2026
+# SPDX-License-Identifier: Apache-2.0
+
+language: python
+dist: jammy
+python:
+  - "3.11"
+
+install:
+  - python -m pip install pytest
+
+script:
+  - python -m pytest --tb=short tests
