@@ -1,0 +1,37 @@
+pr_url: https://github.com/vllm-project/vllm/pull/23972
+repo: vllm-project/vllm
+pr_title: '[Kernel] Faster pre-processing time for W4A8'
+description: CUDA kernel that encodes packed int4 tensors using a 256-entry constant-memory
+  lookup table, processing 16-byte (uint4) vectors per thread in a grid-stride loop
+  to remap two 4-bit values at a time.
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#23972
+variant_key: unified_encode_int4b
+focus:
+  target: '`unified_encode_int4b_device` CUDA kernel (plus its `vllm::cutlass_w4a8::unified_encode_int4b`
+    launcher and the `kNibbleLUT` __constant__ table built by `upload_lut`) added
+    in csrc/quantization/cutlass_w4a8/w4a8_mm_entry.cu. It rewrites the W4A8 int4
+    weight sign encoding as a grid-stride kernel over 16-byte (uint4) chunks, mapping
+    each byte (two packed 4-bit values) through a 256-entry lookup table where nibbles
+    1..7 become (8 - v) and 0 and 8..15 pass through.'
+  source_baseline: "The pre-PR call to CUTLASS's host-side `cutlass::unified_encode_int4b`\
+    \ (cutlass/util/include/cutlass/util/mixed_dtype_utils.hpp) from `encode_and_reorder_int4b`\
+    \ in the same file \u2014 an existing serial CPU implementation that walks int4\
+    \ values one at a time. The BEFORE is that host/CPU element-wise encode, NOT a\
+    \ PyTorch strawman; it must be compared over the same int4-packed int32 weight\
+    \ tensor and produce bit-identical output."
+  exclusions:
+  - "`pack_scale_fp8` / `cutlass::pack_scale_fp8` scale pre-processing \u2014 explicitly\
+    \ left on the CPU path by this PR and not modified."
+  - "`cutlass::reorder_tensor` layout reorder still called after the encode in `encode_and_reorder_int4b`\
+    \ \u2014 unchanged by this PR."
+  - "The W4A8 GEMM itself (`mm_dispatch` / `cutlass_w4a8_mm` and its schedule-selection\
+    \ heuristics) \u2014 untouched runtime kernel, not part of this optimization."
+  - "The added `TORCH_CHECK((n * k) % 32 == 0, ...)` alignment guard and the `#include\
+    \ <cuda_runtime.h>` / `TORCH_CHECK(ok, ...)` error plumbing \u2014 validation\
+    \ and plumbing, not separately benchmarkable."
+  - "tests/kernels/quantization/test_cutlass_w4a8.py \u2014 correctness test reused,\
+    \ not a variant."
+architecture: sm70+
+task_format: 1

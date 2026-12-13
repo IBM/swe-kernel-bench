@@ -1,0 +1,46 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2752
+repo: flashinfer-ai/flashinfer
+pr_title: '[feat] Add air top-p algorithm'
+description: Radix-based AIR Top-P kernel that finds the top-p threshold and renormalizes
+  probabilities using an 11-bit-per-pass radix selection over the vocabulary, with
+  optional deterministic integer accumulation mode and multi-block parallelism per
+  batch row.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#2752
+variant_key: air_top_p_renorm
+focus:
+  target: 'The AIR Top-P radix-based top-p renormalization path added in `include/flashinfer/air_top_p.cuh`:
+    host launcher `flashinfer::sampling::air_top_p::AirTopPRenormProb` plus its kernels
+    `AirTopPRenormInitKernel`, `AirTopPRenormRadixKernel` (11-bit radix / 2048-bucket
+    histogram passes with multi-block-per-row parallelism, via `filterAndHistogram`
+    and `vectorizedProcess`) and `AirTopPRenormApplyKernel`. It is dispatched from
+    `top_p_renorm_probs` in `csrc/renorm.cu` and exposed by `flashinfer.sampling.top_p_renorm_probs`
+    in `flashinfer/sampling.py`.'
+  source_baseline: "The pre-PR CUDA implementation `flashinfer::sampling::TopPRenormProb<float>`\
+    \ in `include/flashinfer/sampling.cuh`, which `csrc/renorm.cu` called unconditionally\
+    \ before this PR. This baseline is an existing hand-written CUDA kernel (a ~30-iteration\
+    \ ternary search over the vocabulary using one block per batch row), NOT a PyTorch\
+    \ reference \u2014 do not substitute a torch sort/cumsum strawman for the before\
+    \ side. The PyTorch sort+cumsum computation in `tests/utils/test_sampling.py::test_top_p_renorm_probs`\
+    \ is only a correctness oracle, not the performance baseline."
+  exclusions:
+  - 'The `is_deterministic` template path (`HisT`/`histAtomicAdd` with uint64 mantissa
+    accumulation, `calcMantissa`/`calcExponent`/`calcFloatValue`): a dtype/accumulator
+    micro-variation of the same radix kernel, a workload knob rather than a separate
+    optimization.'
+  - "The small-vocab fallback branch in `csrc/renorm.cu` that keeps calling `sampling::TopPRenormProb`\
+    \ when `vocab_size < NUM_BUCKETS` \u2014 dispatch plumbing, and it is the baseline\
+    \ itself."
+  - 'Workspace-size computation and allocation in `flashinfer/sampling.py::top_p_renorm_probs`
+    and `GetAirTopPRenormWorkspaceSize`-style arithmetic: allocation plumbing.'
+  - Signature/binding plumbing in `csrc/flashinfer_sampling_binding.cu` and the `register_custom_op`/`_fake_top_p_renorm_probs`
+    updates in `flashinfer/sampling.py`.
+  - '`flashinfer/logits_processor/operators.py` rerouting `TopP` through the public
+    API and forwarding `is_deterministic`: plumbing.'
+  - Test changes in `tests/utils/test_sampling.py` (`test_top_p_renorm_probs_per_request`)
+    and `tests/utils/test_logits_processor.py`.
+  - '`CalcAirTopPBlockNum` occupancy/tail-wave heuristic: launch configuration for
+    the single kernel, not a distinct variant.'
+architecture: sm70+
+task_format: 1

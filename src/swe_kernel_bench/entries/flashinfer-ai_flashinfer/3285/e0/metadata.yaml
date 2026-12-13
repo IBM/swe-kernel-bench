@@ -1,0 +1,38 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/3285
+repo: flashinfer-ai/flashinfer
+pr_title: Add mHC post mapping and pre big-fuse kernels
+description: 'Fused CUDA kernels: (1) mhc_post computes out[..., new_hc, h] = x[...,
+  h] * post_mix[..., new_hc] + sum over old residuals weighted by comb_mix; (2) mhc_pre_big_fuse
+  fuses RMSNorm, Sinkhorn normalization, and residual mixing into a single kernel
+  using vectorized bf16x8 loads/stores.'
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#3285 (mhc_post)
+variant_key: mhc_post
+focus:
+  target: The mHC post-mapping op `mhc_post` in csrc/mhc/mhc_post.cu, dispatched through
+    `launch_bf16_hc4` / `launch_vec_plan` onto the bf16 HC=4 kernels `mhc_post_bf16_hc4_token_vec_kernel`,
+    `mhc_post_bf16_hc4_split_vec_kernel`, `mhc_post_bf16_hc4_persistent_split_vec_kernel`
+    and the unaligned fallback `mhc_post_bf16_hc4_scalar_kernel`. Computes out[...,
+    new_hc, h] = x[..., h] * post_layer_mix[..., new_hc] + sum_old residual[..., old_hc,
+    h] * comb_res_mix[..., old_hc, new_hc]. Python entry point is `flashinfer.mhc_post`
+    in flashinfer/mhc.py.
+  source_baseline: The PyTorch reference `_mhc_post_ref` in tests/mhc/test_mhc_post.py
+    (broadcast multiply of x by post_layer_mix plus a `torch.einsum` contraction of
+    residual with comb_res_mix). The op is brand new in this PR, so there is no pre-PR
+    CUDA kernel in the repo; the einsum reference is the legitimate baseline.
+  exclusions:
+  - "The mHC pre big-fuse kernel `mhc_pre_big_fuse_kernel` in csrc/mhc/mhc_pre_big_fuse.cu\
+    \ and its `flashinfer.mhc_pre_big_fuse` / `mhc_pre_big_fuse_with_prenorm` APIs\
+    \ \u2014 a separate variant."
+  - "The shape-based tile/plan selection inside `launch_vec_plan` and the H==4096\
+    \ / H==7168 special cases in `launch_bf16_hc4` \u2014 internal tilings of one\
+    \ op, not separate variants; they are workloads."
+  - 'JIT/AOT plumbing: `gen_mhc_module` in flashinfer/jit/mhc.py, the export in flashinfer/__init__.py,
+    flashinfer/aot.py.'
+  - Tracing templates `mhc_post_trace` in flashinfer/trace/templates/mhc.py.
+  - Correctness tests tests/mhc/test_mhc_post.py and the harness benchmarks/bench_mhc_post.py.
+  - Python-side shape validation and `.contiguous()` reshaping in `_check_mhc_post_inputs`
+    / `mhc_post`.
+architecture: sm80+
+task_format: 1

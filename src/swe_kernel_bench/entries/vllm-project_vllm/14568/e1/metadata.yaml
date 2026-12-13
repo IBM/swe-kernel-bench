@@ -1,0 +1,44 @@
+pr_url: https://github.com/vllm-project/vllm/pull/14568
+repo: vllm-project/vllm
+pr_title: permute/unpermute kernel for moe optimization
+description: CUDA kernels that permute tokens by expert assignment (with optional
+  alignment block size for grouped GEMM) and unpermute/reduce expanded outputs scaled
+  by topk_weights, supporting expert-parallel expert_map preprocessing and CUB-based
+  sort/scan for expert_first_token_offset.
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#14568 (moe_unpermute)
+variant_key: moe_unpermute
+focus:
+  target: "The `moe_unpermute` op in csrc/moe/moe_permute_unpermute_op.cu \u2014 reduces\
+    \ the expanded grouped-GEMM output back to one row per token, scaling each of\
+    \ the topk contributions by `topk_weights`. Its compute core is `finalizeMoeRoutingKernel`\
+    \ / `finalizeMoeRoutingKernelLauncher` in csrc/moe/permute_unpermute_kernels/moe_permute_unpermute_kernel.inl\
+    \ (one block per original token, 128-bit vectorized loads via cutlass::Array,\
+    \ float accumulation of the k weighted rows using `src_row_id2dst_row_id_map`,\
+    \ with a `CHECK_SKIPPED` template path against `expert_first_token_offset`). Exposed\
+    \ as the Python wrapper `moe_unpermute` in vllm/model_executor/layers/fused_moe/moe_permute_unpermute.py."
+  source_baseline: The pre-existing unpermute+reduce path `_moe_unpermute_and_reduce`
+    in vllm/model_executor/layers/fused_moe/deep_gemm_moe.py (gather permuted rows
+    by inverse permutation, then `torch.sum`/`moe_sum` of the topk-weighted rows),
+    which this PR's own benchmarks/kernels/benchmark_moe_permute_unpermute.py `benchmark_unpermute`
+    selects when `use_customized_permute=False`. A pure-PyTorch reference for correctness
+    is `torch_unpermute` in tests/kernels/moe/test_moe_permute_unpermute.py. Note
+    the baseline is an existing working path, not a naive strawman.
+  exclusions:
+  - "`moe_permute` / `expandInputRowsKernel` in moe_permute_unpermute_kernel.inl \u2014\
+    \ the sibling variant."
+  - "The permute-side sort/scan helpers `CubKeyValueSorter`, `sortAndScanExpert`,\
+    \ `computeExpertFirstTokenOffsetKernel`, `getMIndicesKernel` in moe_permute_unpermute_kernel.cu\
+    \ \u2014 they belong to the permute variant (only their `expert_first_token_offset`\
+    \ output is consumed here as an input)."
+  - "`preprocessTopkIdKernel` expert-map remapping \u2014 expert-parallel plumbing,\
+    \ unsupported at merge time."
+  - "CMakeLists.txt build wiring, csrc/moe/torch_bindings.cpp registrations, and dispatch.h\
+    \ MOE_DISPATCH macros \u2014 plumbing."
+  - "The `fused_topk` signature change returning `token_expert_indices` and all its\
+    \ call-site updates across vllm/ , benchmarks/ and tests/ \u2014 plumbing."
+  - "tests/kernels/moe/test_moe_permute_unpermute.py and benchmarks/kernels/benchmark_moe_permute_unpermute.py\
+    \ themselves \u2014 tests/harness."
+architecture: sm80+
+task_format: 1

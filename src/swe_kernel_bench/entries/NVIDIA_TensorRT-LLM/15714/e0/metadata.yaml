@@ -1,0 +1,51 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/15714
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[TRTLLM-13581][test] Add moe fp4 gpu dequant and unpack optimization'
+description: 'Two CUDA kernels: (1) unpackInt4PackedTensorToInt8Kernel unpacks two
+  signed 4-bit values per byte into int8 outputs; (2) mxfp4DequantizeUnswizzledKernel
+  decodes packed e2m1 FP4 weights using an e8m0 block scale and a 16-entry LUT to
+  produce float32 outputs.'
+source_type: cpp
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#15714 (mxfp4_dequantize_unswizzled)
+variant_key: mxfp4_dequantize_unswizzled
+focus:
+  target: "`mxfp4DequantizeUnswizzledKernel` (and its launcher `invokeMxfp4DequantizeUnswizzled`)\
+    \ added in cpp/tensorrt_llm/kernels/quantization.cu, declared in cpp/tensorrt_llm/kernels/quantization.h.\
+    \ Dequantizes an unswizzled MXFP4 weight tensor of shape (n, k/2) \u2014 two packed\
+    \ e2m1 codes per byte \u2014 into (n, k) float32, applying a per-group e8m0 block\
+    \ scale of shape (n, k/group_size). Each thread handles one packed byte in a grid-stride\
+    \ loop: it splits the low/high nibbles, looks each up in a 16-entry fp4 LUT {0,\
+    \ 0.5, 1, 1.5, 2, 3, 4, 6, -0...-6}, computes scaleNIdx = packedIdx / (k/2) and\
+    \ scaleKIdx = ((packedIdx*2) % k) / groupSize, decodes the scale via static_cast<float>(__nv_fp8_e8m0),\
+    \ and writes two scaled floats."
+  source_baseline: "The pre-PR CPU-only implementation of `mxfp4_dequantize_unswizzled`\
+    \ in cpp/tensorrt_llm/thop/weightOnlyQuantOp.cpp \u2014 a scalar single-threaded\
+    \ host `for (int packed_idx = 0; packed_idx < weight.numel(); ++packed_idx)` loop\
+    \ over packed bytes using the same `fp4_lut` table and the same scale-index arithmetic.\
+    \ That loop is NOT removed by the PR: it remains as the CPU branch (now guarded\
+    \ by `TORCH_CHECK(scale.is_cpu(), ...)`) and is the golden reference the new CUDA\
+    \ branch is required to match bit-exactly (rtol=0, atol=0) in tests/unittest/_torch/thop/parallel/test_weight_only_quant_ops.py.\
+    \ The baseline is therefore a scalar host loop, not an existing fast GPU kernel;\
+    \ before this PR callers had to do `w.cpu()`/`s.cpu()` round-trips (see the removed\
+    \ `.cpu()` calls in tests/unittest/_torch/modules/moe/quantize_utils.py), so host-to-device\
+    \ transfer of the weights is legitimately part of the BEFORE path."
+  exclusions:
+  - "`unpackInt4PackedTensorToInt8Kernel` / `invokeUnpackInt4PackedTensorToInt8` in\
+    \ quantization.cu \u2014 a separate variant."
+  - "The torch-op dispatch plumbing in `mxfp4_dequantize_unswizzled` (weightOnlyQuantOp.cpp):\
+    \ the `weight.is_cuda()` branch, `at::cuda::CUDAGuard`, `getCurrentCUDAStream`,\
+    \ and the new `#include <c10/cuda/CUDAGuard.h>` \u2014 launcher/plumbing for this\
+    \ one kernel, not a distinct optimization."
+  - "Removal of the `CHECK_CPU(weight)` / `CHECK_CPU(scale)` guards and the added\
+    \ `TORCH_CHECK` device-mismatch and contiguity validation \u2014 argument checking,\
+    \ not a kernel."
+  - "The `.cpu()`-stripping edits in tests/unittest/_torch/modules/moe/quantize_utils.py\
+    \ `load_weights` / `_unpack_weights` \u2014 call-site plumbing."
+  - "All of tests/unittest/_torch/thop/parallel/test_weight_only_quant_ops.py, including\
+    \ the negative tests `test_unpack_int4_non_contiguous_raises` and `test_mxfp4_dequantize_device_mismatch_raises`\
+    \ \u2014 tests only."
+  - "The pre-existing `invokeFP4Quantization` templates and the rest of quantization.cu\
+    \ \u2014 untouched by this PR."
+architecture: sm70+
+task_format: 1

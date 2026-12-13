@@ -1,0 +1,36 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/1025
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: ragged tensor padding kernel for blackwell kernel alignment'
+description: 'Two Triton kernels: one computes per-row padded lengths and another
+  copies each row of a ragged tensor into a padded layout where each row length is
+  rounded up to a multiple of N (e.g., 128/256), with optional zero-fill; plus an
+  inverse pack kernel.'
+source_type: pytorch
+target_type: triton
+name: flashinfer-ai/flashinfer#1025 (pack_ragged_tensor)
+variant_key: pack_ragged_tensor
+focus:
+  target: 'The `pack_ragged_tensor` path added in flashinfer/triton/format_conversion.py:
+    the Triton kernel `_pack_ragged_tensor`, one program per row, which gathers each
+    row from its padded/aligned start offset back into the compact packed layout,
+    dropping the padding. Inverse of `pad_ragged_tensor_to_multiple_of`.'
+  source_baseline: 'The PyTorch reference `pack_ragged_tensor_pytorch` added in tests/test_format_conversion.py,
+    which this kernel is checked against: allocates `torch.empty((original_nnz, dim))`
+    then loops over rows in Python copying `padded_tensor[padded_row_start : padded_row_start
+    + original_row_length]` into `packed_tensor[original_row_start : ...]`. New op
+    with no pre-PR in-repo implementation and no pre-existing hand-written kernel,
+    so this per-row slicing loop is the legitimate baseline.'
+  exclusions:
+  - "`pad_ragged_tensor_to_multiple_of`, `_pad_ragged_tensor` and `_compute_padded_indptr`\
+    \ in flashinfer/triton/format_conversion.py \u2014 the forward padding op, a separate\
+    \ variant (may be used only to construct inputs, not benchmarked)."
+  - "`pad_ragged_tensor_to_multiple_of_pytorch_fill_zeros` in tests/test_format_conversion.py\
+    \ \u2014 baseline belonging to the sibling pad variant."
+  - "The re-exports added in flashinfer/triton/__init__.py \u2014 plumbing."
+  - "benchmarks/bench_pad_ragged_tensor.py \u2014 benchmarks only the pad op, not\
+    \ this one."
+  - "tests/test_format_conversion.py test bodies \u2014 correctness tests."
+  - "The `max_power_of_2_leq` helper and the `BLOCK_SIZE` / `num_stages=2` launch\
+    \ config \u2014 tuning of the same kernel, not a variant."
+architecture: sm70+
+task_format: 1

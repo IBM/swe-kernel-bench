@@ -1,0 +1,38 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/731
+repo: linkedin/Liger-Kernel
+pr_title: add block rms_norm for qk norm
+description: New _block_rms_norm_forward_kernel and _block_rms_norm_backward_kernel
+  that process BLOCK_ROW (e.g. 16) rows per program, leveraging 2D tile loads/stores
+  and supporting llama/gemma/none casting modes; claims 2-4x speedup for forward and
+  backward.
+source_type: triton
+target_type: triton
+name: linkedin/Liger-Kernel#731 (block_rms_norm_forward)
+variant_key: block_rms_norm_forward
+focus:
+  target: "`_block_rms_norm_forward_kernel` in src/liger_kernel/ops/rms_norm.py \u2014\
+    \ a new Triton RMSNorm forward kernel that processes a 2D tile of BLOCK_ROW=16\
+    \ rows per program (row_idx = program_id(0)*BLOCK_ROW + arange(0, BLOCK_ROW),\
+    \ 2D loads/stores of X/Y, tl.sum(..., axis=1) for the per-row mean square), plus\
+    \ the dispatch in `rms_norm_forward` that selects it when BLOCK_SIZE <= 256 and\
+    \ n_rows >= 4096*8 and row_mode is falsy."
+  source_baseline: "The pre-existing hand-written Triton kernel `_rms_norm_forward_kernel`\
+    \ in the same file (src/liger_kernel/ops/rms_norm.py), launched with grid (n_rows,)\
+    \ \u2014 one program per row, 1D loads and tl.sum(..., axis=0). The baseline is\
+    \ this already-fast Triton row kernel, NOT a PyTorch/HuggingFace RMSNorm reference;\
+    \ do not build a torch-eager strawman. Same math (y = x * rsqrt(mean(x^2)+eps)\
+    \ * (offset + w), RSTD cached), same casting modes (llama/gemma/none), so outputs\
+    \ must match; only the row-blocking strategy changes."
+  exclusions:
+  - "`_block_rms_norm_backward_kernel` and the `rms_norm_backward` dispatch \u2014\
+    \ that is the sibling variant."
+  - "The `row_mode` plumbing through `LigerRMSNormFunction.forward/backward` ctx and\
+    \ `src/liger_kernel/transformers/rms_norm.py` `LigerRMSNorm.__init__/forward`\
+    \ \u2014 API plumbing, not an optimization."
+  - "The BLOCK_ROW=16 constant and the `BLOCK_SIZE > 256 or n_rows < 4096*8` heuristic\
+    \ thresholds \u2014 tuning knobs of this same kernel, i.e. workload settings rather\
+    \ than separate variants."
+  - "The XPU-only `kernel_args['grf_mode'] = 'large'` handling and the extra `None`\
+    \ added to the backward return tuple \u2014 unrelated plumbing."
+architecture: sm80+
+task_format: 1

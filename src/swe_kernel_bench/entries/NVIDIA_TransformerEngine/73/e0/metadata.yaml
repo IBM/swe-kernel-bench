@@ -1,0 +1,50 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/73
+repo: NVIDIA/TransformerEngine
+pr_title: New fp8_transpose_dbias kernel
+description: A fused CUDA kernel that transposes an FP8 [N,H] input tensor while simultaneously
+  computing the per-column reduction (dbias) along the first dimension, using warp-tiled
+  shared memory transpose plus a partial-dbias accumulation followed by a second reduce_dbias
+  kernel.
+source_type: cuda
+target_type: cuda
+name: NVIDIA/TransformerEngine#73
+variant_key: fp8_transpose_dbias
+focus:
+  target: 'The fused FP8 transpose + bias-gradient path added in transformer_engine/common/transpose/transpose_fusion.cu:
+    the `transpose_dbias_kernel` / `transpose_dbias_kernel_notaligned` tile kernels
+    (with the shared `transpose_regs_partial_dbias` device helper) followed by the
+    `reduce_dbias_kernel` finalization pass, all dispatched from `fp8_transpose_dbias`
+    / `nvte_fp8_transpose_dbias`. In one pass over an FP8 [N, H] input it writes the
+    [H, N] transpose and the length-H column sum (dbias).'
+  source_baseline: "The pre-PR unfused two-step sequence in transformer_engine/pytorch/module.py's\
+    \ backward (the FP8-with-gather branch, around line 560-570 of the parent commit):\
+    \ `grad_bias = grad_output_mat.sum(dim=0)` (a PyTorch reduction) followed by a\
+    \ separate `tex.fp8_transpose(grad_output_c, fp8_dtype_backward)`, which calls\
+    \ the pre-existing hand-written `nvte_transpose` kernel in transformer_engine/common/transpose/transpose.cu.\
+    \ NOTE: the transpose half of the baseline is therefore an already-optimized CUDA\
+    \ kernel, not a PyTorch strawman \u2014 the correct BEFORE is `nvte_transpose`\
+    \ + a separate column-sum reduction over the same FP8 input, and the speedup being\
+    \ measured is the fusion (one read of the input instead of two, no intermediate\
+    \ round-trip), not transpose-vs-`.t()`. Do not replace the baseline transpose\
+    \ with `torch.Tensor.t()`/`.contiguous()`."
+  exclusions:
+  - 'The aligned-vs-notaligned kernel split (`transpose_dbias_kernel` vs `transpose_dbias_kernel_notaligned`,
+    selected by the `full_tile` predicate in `fp8_transpose_dbias`): two shape-guard
+    specializations of one kernel, a workload dimension rather than a separate variant.'
+  - '`reduce_dbias_kernel` / the `reduce_dbias` launcher and `populate_transpose_dbias_workspace_config`:
+    the second-stage partial-dbias reduction and its workspace sizing are inseparable
+    halves of the same fused op, not an independently benchmarkable kernel.'
+  - 'The pre-existing `cast_transpose_fusion.cu` (`nvte_cast_transpose_dbias`) kernel:
+    untouched by this PR; it handles non-FP8 input that still needs casting, and is
+    a different op.'
+  - 'The pre-existing `transpose.cu` (`nvte_transpose`) kernel: untouched by this
+    PR, and part of the baseline rather than a target.'
+  - "PyTorch/C++ plumbing: `fused_fp8_transpose_bgrad` in pytorch/csrc/extensions.cu,\
+    \ its declaration in extensions.h, the pybind11 `m.def` registration, and `fp8_transpose_bgrad_fused`\
+    \ in pytorch/cpp_extensions.py \u2014 binding glue plus the two-call workspace-query\
+    \ protocol."
+  - 'The `nvte_fp8_transpose_dbias` doc-comment/declaration in common/include/transformer_engine/transpose.h
+    and the transpose_fusion.cu entry in common/CMakeLists.txt: header and build-system
+    changes.'
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,42 @@
+pr_url: https://github.com/sgl-project/sglang/pull/26318
+repo: sgl-project/sglang
+pr_title: '[diffusion][jit_kernel] perf: varlen FA fast path for USPAttention masked
+  branch'
+description: 'Two fused Triton kernels: (1) fused_pack_qkv gathers Q/K/V at valid
+  token indices into packed [total_valid, H, D] layout; (2) fused_scatter_to_padded
+  scatters varlen FA output back to dense [B, S, H, D] with zero padding. Used to
+  feed flash_attn_varlen_func in the USPAttention masked branch.'
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#26318 (fused_pack_qkv)
+variant_key: fused_pack_qkv
+focus:
+  target: "`_fused_pack_qkv_kernel` and its wrapper `fused_pack_qkv` in python/sglang/jit_kernel/diffusion/triton/varlen_pack_pad.py\
+    \ \u2014 a single Triton launch that gathers Q, K and V from dense `[B, S, H,\
+    \ D]` tensors at the flat `indices` of valid (unmasked) tokens into packed `[total_valid,\
+    \ H, D]` tensors. One program per packed output row copies all three tensors'\
+    \ `H*D` feature vector, so the three gathers share one index load and one grid."
+  source_baseline: "The three separate PyTorch `index_select` calls this replaces,\
+    \ spelled out as `_ref_pack` in python/sglang/jit_kernel/tests/diffusion/test_varlen_pack_pad.py:\
+    \ `q.reshape(B*S, H, D).index_select(0, indices)` and the same for k and v. That\
+    \ is the pre-PR/vllm-omni `_upad_input` idiom the PR description cites (3 of the\
+    \ 5 host launches per attention call). Baseline is high-level PyTorch, not an\
+    \ existing hand-written kernel \u2014 the comparison is bit-exact since both are\
+    \ pure gathers with no math."
+  exclusions:
+  - "`_fused_scatter_to_padded_kernel` / `fused_scatter_to_padded` in the same file\
+    \ \u2014 the inverse scatter-with-zero-fill op, a separate variant."
+  - "`build_inv_indices` in varlen_pack_pad.py \u2014 a once-per-request PyTorch index-table\
+    \ helper, not a kernel."
+  - "`build_varlen_mask_meta` in multimodal_gen/runtime/layers/attention/layer.py\
+    \ \u2014 per-request cu_seqlens/indices precompute (plumbing)."
+  - "The varlen dispatch branch in `USPAttention.forward` (layer.py), including the\
+    \ `flash_attn_varlen_func` call, the `SGLANG_VARLEN_FA` env toggle, the dtype/shape\
+    \ gate and the all-False-mask fallback \u2014 routing around the kernels, and\
+    \ the FA kernel itself is not authored here."
+  - The `attn_mask_meta` plumbing in multimodal_gen/runtime/models/dits/qwen_image.py
+    and the re-export in attention/__init__.py.
+  - "tests/diffusion/test_varlen_pack_pad.py and test_varlen_uspattn_equivalence.py\
+    \ \u2014 correctness tests and CI registration."
+architecture: sm80+
+task_format: 1

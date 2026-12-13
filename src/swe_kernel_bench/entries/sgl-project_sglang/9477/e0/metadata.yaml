@@ -1,0 +1,54 @@
+pr_url: https://github.com/sgl-project/sglang/pull/9477
+repo: sgl-project/sglang
+pr_title: Optimize moe_sum_reduce_kernel
+description: A rewritten Triton kernel that loads a 2D (BLOCK_M x BLOCK_DIM) tile
+  per program, accumulates over the topk dimension in fp32 with masked vectorized
+  loads, applies the routed scaling factor, and writes back the whole tile at once;
+  num_warps increased to 16.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: sgl-project/sglang#9477
+variant_key: moe_sum_reduce
+focus:
+  target: '`_moe_sum_reduce_kernel` in python/sglang/srt/layers/moe/fused_moe_triton/fused_moe_triton_kernels.py,
+    together with its launcher `moe_sum_reduce_triton` in the same file. The PR rewrites
+    the kernel body to do a single 2D (BLOCK_M x BLOCK_DIM) tiled load/accumulate/store
+    over the topk axis: `offs_token`/`offs_dim` index vectors, `mask_token[:, None]
+    & mask_dim[None, :]` 2D masking, one `tl.zeros((BLOCK_M, BLOCK_DIM))` fp32 accumulator,
+    and one masked `tl.store` of the whole tile. The launcher''s `num_warps` also
+    goes 8 -> 16 and is part of this same change.'
+  source_baseline: 'The pre-PR version of the SAME Triton kernel `_moe_sum_reduce_kernel`
+    at base commit f98366604b23e331422bf3c62d4e7410ae4fab87 (originally adapted from
+    lightllm''s moe_sum_reduce.py). That baseline is an already-working Triton kernel,
+    NOT a high-level PyTorch op: it computes `token_start`/`token_end` and `dim_start`/`dim_end`,
+    then loops one token at a time in a Python-level `for token_index in range(token_start,
+    token_end)`, and inside each iteration keeps a 1D `tl.zeros((BLOCK_DIM,))` accumulator,
+    loading/storing with only the 1D `offs_dim < dim_end` mask, with `num_warps=8`.
+    Extract the BEFORE from that pre-PR kernel source; do not substitute a `torch.sum(x,
+    dim=1).mul_(scale)` strawman as the baseline. (The `torch.sum` baseline and the
+    `@torch.compile` variant in benchmark_sum_scale.py are pre-existing reference
+    points for correctness/context only, not the optimization''s before-state.)'
+  exclusions:
+  - "The duplicated copy of the same kernel and its `moe_sum_reduce` launcher in benchmark/kernels/fused_moe_triton/benchmark_sum_scale.py\
+    \ \u2014 identical edit to the production kernel, not a second variant; benchmark\
+    \ only the library kernel path."
+  - "`compute_sum_scaled_baseline` and `compute_sum_scaled_compiled` (torch.sum /\
+    \ @torch.compile) in benchmark_sum_scale.py \u2014 pre-existing comparison functions,\
+    \ untouched by the PR."
+  - "The `get_benchmark`/`verify_correctness`/perf_report harness churn in benchmark_sum_scale.py\
+    \ \u2014 test and plumbing code."
+  - "The moved `# _moe_sum_reduce_kernel kernel modified from ...lightllm...` attribution\
+    \ comment \u2014 a comment relocation only."
+  - "The `triton.autotune` config sweep over BLOCK_M/BLOCK_DIM/NUM_STAGE/num_warps\
+    \ added in commit 3c0245df and then REVERTED in commit b3a34ba0 ('Fix xeon unit\
+    \ test failure') \u2014 not present in the merged state; the merged launcher uses\
+    \ fixed BLOCK_M=1, BLOCK_DIM=2048, NUM_STAGE=1."
+  - "The `num_warps` 8 -> 16 bump considered on its own \u2014 a launch-config micro-variation\
+    \ of this same kernel, benchmark it as part of the tiled rewrite rather than as\
+    \ a separate variant."
+  - "All unrelated files pulled in by the main-merge commit 458b6712 (test/srt/hicache/*,\
+    \ test_disaggregation*, test_metrics_utils.py, run_suite.py) \u2014 not part of\
+    \ this PR's optimization."
+architecture: sm80+
+task_format: 1

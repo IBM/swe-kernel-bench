@@ -1,0 +1,34 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/2790
+repo: NVIDIA/TransformerEngine
+pr_title: '[Common, PyTorch] Add triton mHC kernels & pytorch APIs'
+description: Fused Triton kernels implementing mHC's projection (x @ phi.T + RMS computation),
+  scale (RMSNorm + affine + sigmoid), Sinkhorn-Knopp normalization, aggregate (batched
+  matmul), and expand_combine (fused bias + outer product + matmul) with corresponding
+  backward passes.
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TransformerEngine#2790 (mhc_fused_scale)
+variant_key: mhc_fused_scale
+focus:
+  target: '`_mhc_scale_fwd_fused` / `_mhc_scale_bwd_fused` in transformer_engine/common/triton/mhc.py,
+    driven by `mHCScaleFusedOp` and the `mhc_fused_scale` API. Fuses, per row of the
+    (M,32) padded H, the three per-segment alpha scalings, the 1/sqrt(ms+eps) RMSNorm
+    division, the beta bias add, and sigmoid(H_pre) / 2*sigmoid(H_post) into one pass,
+    with atomic accumulation for the alpha and beta gradients in the backward.'
+  source_baseline: '`mhc_scale_ref` in tests/pytorch/test_mhc.py: PyTorch slicing
+    of H into H_pre/H_post/H_res followed by separate multiply, divide-by-rms, bias-add
+    and sigmoid ops on each of the three slices (many small elementwise kernels).
+    New functionality in this PR; baseline is this in-repo PyTorch reference, not
+    a prior kernel.'
+  exclusions:
+  - "`_mhc_projection_fwd_fused` (mhc_fused_projection) \u2014 a separate variant."
+  - "`_mhc_sinkhorn_fwd_fused*` (mhc_fused_sinkhorn) \u2014 a separate variant."
+  - "`_mhc_aggregate_fwd` (mhc_fused_aggregate) \u2014 a separate variant."
+  - "`_mhc_expand_combine_fwd` (mhc_fused_expand_combine) \u2014 a separate variant."
+  - "`scale_config` autotune configs \u2014 launcher plumbing and tile-size micro-variations."
+  - "The (M,32) padding of H produced by the projection kernel \u2014 a layout convention\
+    \ shared with the projection variant, not an optimization of this kernel."
+  - "`check_deterministic` guard, tests/pytorch/test_mhc.py, docs/api/pytorch.rst,\
+    \ qa test.sh, `__init__.py` export \u2014 tests, docs, plumbing."
+architecture: sm70+
+task_format: 1

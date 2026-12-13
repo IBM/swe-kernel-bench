@@ -1,0 +1,55 @@
+pr_url: https://github.com/vllm-project/vllm/pull/1804
+repo: vllm-project/vllm
+pr_title: Add multi-LoRA support
+description: Punica-style BGMV (Batched Grouped Matrix-Vector) CUDA kernels that perform
+  LoRA down-projection (shrink) and up-projection (expand) as a single fused batched
+  operation, dispatching per-request to different LoRA weight matrices via an index
+  array, with template specializations across input/output/weight dtypes (fp16/bf16/fp32)
+  and feature dimensions.
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#1804 (bgmv_shrink)
+variant_key: bgmv_shrink
+focus:
+  target: "`bgmv_shrink_kernel` in csrc/punica/bgmv/bgmv_impl.cuh \u2014 the batched\
+    \ gather-matvec kernel selected by `bgmv_kernel` when `feat_in >= feat_out` (the\
+    \ LoRA `A` / down-projection: `[B, H] x W[idx][layer] -> [B, r]`). It is a per-sequence\
+    \ indexed matvec over a stacked weight tensor `W[num_loras, num_layers, feat_out,\
+    \ feat_in]` with `cuda::memcpy_async` double-buffered tiles of X and W into shared\
+    \ memory, vectorized `vec_t` loads, warp `__shfl_down_sync` reduction plus a shared\
+    \ `y_warpwise` cross-warp reduction, float accumulation, and `+=` into Y at `y_offset`\
+    \ within `full_y_size`. Reached from Python as `vllm.lora.punica.bgmv` / the first\
+    \ `dispatch_bgmv` call inside `add_lora` (vllm/lora/punica.py) via `dispatch_bgmv`\
+    \ -> `launch_bgmv_kernel` -> `bgmv_kernel` in csrc/punica/punica_ops.cc."
+  source_baseline: "There is no pre-PR LoRA path in vLLM at all \u2014 this PR adds\
+    \ multi-LoRA from scratch, so the baseline is the in-repo PyTorch reference the\
+    \ kernel is checked against: the per-sequence gather-and-matmul loop `_lora_ref_impl`\
+    \ in tests/lora/test_punica.py (its `y_stage_1 = x[i] @ wa_T_all[lora_idx, layer_idx].T`\
+    \ stage), equivalently expressed batched as an index_select of `w_t_all[indices,\
+    \ layer_idx]` followed by `torch.bmm`/einsum against `x`. The baseline is a high-level\
+    \ PyTorch reference, NOT an existing hand-written kernel."
+  exclusions:
+  - "`bgmv_expand_kernel` in csrc/punica/bgmv/bgmv_impl.cuh \u2014 the `feat_in <\
+    \ feat_out` path, a separate variant."
+  - "The two-stage Python wrappers `add_lora` / `add_lora_slice` in vllm/lora/punica.py\
+    \ \u2014 plumbing that issues two `dispatch_bgmv` calls; do not benchmark the\
+    \ fused A-then-B pair as one unit."
+  - "The dtype/shape dispatch scaffolding: `dispatch_bgmv`, `dispatch_bgmv_low_level`,\
+    \ `launch_bgmv_kernel`, the `CASE`/`CASE_ONESIDE` switch in csrc/punica/punica_ops.cc,\
+    \ and the `FOR_BGMV_WIDE`/`FOR_BGMV_WIDE_NARROW` instantiation macros in csrc/punica/bgmv/bgmv_config.h\
+    \ and bgmv_all.cu \u2014 a launcher/config table, not an optimization."
+  - "The `tx`/`ty`/`vec_size` branch selection inside `bgmv_kernel` (feat_in % (vec_size*32/16/8))\
+    \ \u2014 micro-variations of the same kernel, i.e. workloads."
+  - "The vendored vector-load helper library csrc/punica/vec_dtypes.cuh and csrc/punica/LICENSE\
+    \ \u2014 support code."
+  - "All Python LoRA framework code: vllm/lora/layers.py, models.py, lora.py, worker_manager.py,\
+    \ utils.py, request.py, and the vllm/config.py, engine/, core/scheduler.py, worker/model_runner.py,\
+    \ model_executor/ changes \u2014 adapter management, caching, and serving plumbing."
+  - "vllm/model_executor/layers/vocab_parallel_embedding.py and `SamplerWithLoRA`'s\
+    \ `torch.matmul` logits/embedding paths in vllm/lora/layers.py \u2014 pure PyTorch\
+    \ layer wiring, not new kernels."
+  - "setup.py build rules for the `_punica_C` extension, examples/multilora_inference.py,\
+    \ .buildkite/test-pipeline.yaml, and all of tests/lora/ \u2014 build, docs, and\
+    \ tests."
+architecture: sm80+
+task_format: 1

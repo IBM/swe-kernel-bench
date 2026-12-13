@@ -1,0 +1,40 @@
+pr_url: https://github.com/vllm-project/vllm/pull/14930
+repo: vllm-project/vllm
+pr_title: '[V1][Spec Decode] Optimize Rejection Sampler with Triton Kernels'
+description: Triton kernels for rejection sampling over flattened [num_tokens, vocab_size]
+  logits with draft/target probs and bonus tokens, producing sampled token IDs with
+  placeholder padding.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#14930 (sample_recovered_tokens)
+variant_key: sample_recovered_tokens
+focus:
+  target: "`sample_recovered_tokens_kernel` (Triton) in vllm/v1/sample/rejection_sampler.py\
+    \ plus its `sample_recovered_tokens` launcher, grid `(batch_size, max_spec_len)`.\
+    \ Per (request, position) it forms the adjusted distribution over the whole padded\
+    \ vocab \u2014 `max(target_prob - draft_prob, 0)`, or for the n-gram case (`IS_NGRAM=True`)\
+    \ temporarily zeroing the draft token's target prob and restoring it after \u2014\
+    \ and samples via the exponential/Gumbel trick `tl.argmax(prob / q)` with one\
+    \ reusable exponential vector `q` per request, avoiding any explicit normalization."
+  source_baseline: "The pre-PR PyTorch recovered-token sampling in the `else` branch\
+    \ of `RejectionSampler.forward_native` at base commit 5eeabc2a4400fde9b030f2f72746a2b03db059bd:\
+    \ `bonus_prob = torch.clamp(target_probs[:, :-1, :] - draft_probs, min=tiny)`,\
+    \ explicit `bonus_prob / bonus_prob.sum(dim=-1, keepdim=True)` normalization over\
+    \ a [batch_size, max_spec_len, vocab_size] tensor, then `random_sample(normalized_bonus_prob,\
+    \ generators)` imported from vllm.v1.sample.ops.topk_topp_sampler. For the n-gram\
+    \ case the baseline also builds a full one-hot draft_probs tensor via `_create_greedy_token_probs`\
+    \ \u2014 a [batch_size, max_spec_len, vocab_size] scatter that the kernel eliminates\
+    \ entirely. A high-level PyTorch composition, not an existing hand-written kernel."
+  exclusions:
+  - "`rejection_greedy_sample_kernel` and `rejection_random_sample_kernel` \u2014\
+    \ separate variants; this variant covers only producing recovered_token_ids, not\
+    \ the accept/reject walk."
+  - "`expand_kernel` and `compute_probs` temperature expansion \u2014 a separate variant."
+  - "The `q.exponential_()` host-side fill and per-request seeded `q[i].exponential_(generator=...)`\
+    \ loop in `sample_recovered_tokens` \u2014 RNG setup; supply `q` as an input."
+  - "`compiled_softmax` in vllm/v1/sample/ops/utils.py \u2014 a torch.compile helper."
+  - "`SpecDecodeMetadata` in vllm/v1/spec_decode/metadata.py \u2014 plumbing."
+  - "vllm/v1/worker/gpu_model_runner.py and vllm/v1/outputs.py changes \u2014 plumbing."
+  - "tests/v1/sample/test_rejection_sampler.py \u2014 tests."
+architecture: sm70+
+task_format: 1

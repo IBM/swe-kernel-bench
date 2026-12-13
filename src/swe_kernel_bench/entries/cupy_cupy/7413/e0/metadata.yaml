@@ -1,0 +1,40 @@
+pr_url: https://github.com/cupy/cupy/pull/7413
+repo: cupy/cupy
+pr_title: Add Euclidean distance transform (scipy.ndimage.distance_transform_edt)
+description: CUDA Parallel Banding Algorithm (PBA+) kernels for 2D and 3D exact Euclidean
+  distance transform on binary images, computing per-pixel distance to the nearest
+  background point
+source_type: scipy
+target_type: cuda
+name: cupy/cupy#7413 (pba_2d_edt)
+variant_key: pba_2d_edt
+focus:
+  target: 'The 2D Parallel Banding Algorithm+ Euclidean distance transform path: the
+    raw CUDA kernel set in `cupyx/scipy/ndimage/cuda/pba_kernels_2d.h` (`kernelFloodDown`,
+    `kernelFloodUp`, `kernelPropagateInterband`, `kernelUpdateVertical`, `kernelProximatePoints`,
+    `kernelCreateForwardPointers`, `kernelMergeBands`, `kernelDoubleToSingleList`,
+    `kernelColor`) driven end-to-end by `_pba_2d()` in `cupyx/scipy/ndimage/_pba_2d.py`,
+    reached via `distance_transform_edt()` for `image.ndim == 2`.'
+  source_baseline: "There is no pre-PR CuPy implementation \u2014 `distance_transform_edt`\
+    \ is newly added, so the BEFORE is the reference the PR is validated against:\
+    \ `scipy.ndimage.distance_transform_edt` on a 2D binary image (used in tests/cupyx_tests/scipy_tests/ndimage_tests/test_distance_transform.py),\
+    \ i.e. a host/array-level exact EDT. A NumPy/PyTorch-level exact Euclidean distance\
+    \ transform of the same 2D binary input is the legitimate baseline; do NOT treat\
+    \ any existing GPU EDT kernel as the baseline, since none existed in CuPy."
+  exclusions:
+  - "The entire 3D path: `cupyx/scipy/ndimage/cuda/pba_kernels_3d.h` (`kernelFloodZ`,\
+    \ `kernelMaurerAxis`, `kernelColorAxis`) and `_pba_3d()` in `cupyx/scipy/ndimage/_pba_3d.py`\
+    \ \u2014 a separate variant."
+  - "The `*WithSpacing` kernel variants (`kernelProximatePointsWithSpacing`, `kernelMergeBandsWithSpacing`,\
+    \ `kernelColorWithSpacing`) and the `dominate_sp` device function \u2014 an anisotropic-`sampling`\
+    \ micro-variation of the same kernels, not a separate optimization."
+  - 'Plumbing helpers in `_pba_2d.py`: `_pack_int2`/`_unpack_int2`, `_get_pack_kernel`,
+    `_determine_padding`, `_get_distance_kernel`, `_get_aniso_distance_kernel`, `_get_block_size`,
+    and the `cupy.memoize`d source builder `get_pba2d_src`.'
+  - "The `block_params` and `float64_distances` keyword arguments \u2014 launch-config\
+    \ and precision tuning knobs, i.e. workloads not variants."
+  - The public dispatch wrapper `distance_transform_edt` in `cupyx/scipy/ndimage/_distance_transform.py`,
+    the `__init__.py` export, `docs/source/reference/scipy_ndimage.rst`, `setup.py`
+    package-data change, `cuda/LICENSE`, and tests/cupyx_tests/scipy_tests/ndimage_tests/test_distance_transform.py.
+architecture: sm70+
+task_format: 1

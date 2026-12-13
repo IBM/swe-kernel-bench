@@ -4,6 +4,17 @@ Notable changes to the project are recorded here.
 
 ## Unreleased
 
+## 0.1.0
+
+- Added the task-loader package and the `bench-v4` release of 160 tasks,
+  including metadata, source and target implementations, workload definitions,
+  and reference results.
+- Added the reference timing reader, package CPU tests, and Travis configuration.
+- Added package licenses, shared upstream license texts, and repository attribution.
+
+Task revisions are recorded in the [release changelog](src/swe_kernel_bench/entries/CHANGELOG.md)
+and [manifest](src/swe_kernel_bench/entries/manifest.json).
+
 ### Changed
 
 - Replaced repository-template documentation with project information and

@@ -1,0 +1,52 @@
+pr_url: https://github.com/sgl-project/sglang/pull/19148
+repo: sgl-project/sglang
+pr_title: '[DeepSeek-V3.2][JIT-kernel] Support nsa fuse store indexer k cache'
+description: 'A fused CUDA kernel (fused_store_indexer_cache) where each warp processes
+  one token''s 128-element bf16 key row: computes warp-reduced abs-max to derive an
+  fp32 scale, quantizes to fp8_e4m3, and directly writes both the packed fp8 values
+  and scale into the correct page/offset of the paged uint8 index_k_with_scale buffer
+  based on out_cache_loc indices.'
+source_type: triton
+target_type: cuda
+name: sgl-project/sglang#19148
+variant_key: fused_store_indexer_cache
+focus:
+  target: '`fused_store_indexer_cache` CUDA kernel (and its `FusedStoreCacheIndexerKernel<KeyT,
+    IndicesT, kPageSize, kUsePDL>::run` launcher) in python/sglang/jit_kernel/csrc/nsa/fused_store_index_cache.cuh,
+    exposed via `fused_store_index_k_cache(key, index_k_with_scale, out_cache_loc,
+    page_size)` in python/sglang/jit_kernel/fused_store_index_cache.py. One warp per
+    token: it loads a (num_tokens, 128) bf16 indexer key row, does a warp absmax reduction,
+    computes scale = max(1e-4, absmax) / FP8_E4M3_MAX, quantizes/packs to FP8 E4M3,
+    derives page = loc >> log2(page_size) and offset = loc & (page_size-1), and writes
+    the 128 key bytes plus the 4-byte fp32 scale into the paged uint8 `index_k_with_scale_buffer`
+    in a single pass.'
+  source_baseline: "The pre-PR two-kernel path in `NSAIndexer._forward_cuda_k_only`\
+    \ / `forward_cuda` in python/sglang/srt/layers/attention/nsa/nsa_indexer.py (still\
+    \ kept in the PR as the fallback branch of the new `_store_index_k_cache`): `k_fp8,\
+    \ k_scale = act_quant(key, self.block_size, self.scale_fmt)` followed by `forward_batch.token_to_kv_pool.set_index_k_scale_buffer(layer_id,\
+    \ loc, k_fp8, k_scale)`. NOTE: both baseline stages are ALREADY existing hand-written\
+    \ kernels, not a naive PyTorch reference \u2014 `act_quant` is the Triton (or\
+    \ TileLang) per-token FP8 quantization kernel in python/sglang/srt/layers/attention/nsa/triton_kernel.py\
+    \ (tilelang_kernel.py when TileLang is enabled), and the store resolves through\
+    \ `SetKAndS.execute` to the Triton kernel `_set_k_and_s_triton` in python/sglang/srt/layers/attention/nsa/index_buf_accessor.py.\
+    \ The BEFORE must be that quant-then-scatter-store Triton pair (two kernel launches),\
+    \ not a PyTorch strawman."
+  exclusions:
+  - "The `_store_index_k_cache` dispatch helper and its `can_use_nsa_fused_store`\
+    \ / `_is_cuda` / `_is_fp8_fnuz` guards in nsa_indexer.py \u2014 call-site plumbing\
+    \ and fallback selection, not a separate optimization."
+  - "The three call-site rewrites in `forward_cuda` (dual-stream, alt-stream, and\
+    \ single-stream branches) and the deletion of the trailing `set_index_k_scale_buffer`\
+    \ block \u2014 plumbing that only reroutes to the same kernel."
+  - "`_jit_nsa_fused_store_module` / `cache_once` JIT build-and-cache wiring and the\
+    \ shape/dtype/contiguity asserts in fused_store_index_cache.py \u2014 launcher\
+    \ and compilation glue for the one kernel."
+  - "The `torch.int64: \"int64_t\"` dtype-map entry added to python/sglang/jit_kernel/utils.py\
+    \ \u2014 a one-line type-mapping fix enabling the launcher."
+  - "The `kUsePDL` programmatic-dependent-launch variant (`PDLWaitPrimary` / `PDLTriggerSecondary`)\
+    \ and the `kPageSize`/`KeyT`/`IndicesT` template instantiations \u2014 micro-variations/workloads\
+    \ of the same kernel, not separate variants."
+  - "The `TensorMatcher` / `SymbolicSize` host-side tensor verification in `run` \u2014\
+    \ argument validation, not compute."
+architecture: sm90+
+task_format: 1

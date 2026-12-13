@@ -1,0 +1,49 @@
+pr_url: https://github.com/vllm-project/vllm/pull/3
+repo: vllm-project/vllm
+pr_title: Implement `single_query_cached_kv_attention` kernel
+description: 'A CUDA kernel implementing single-query attention over a paged/block-structured
+  KV cache: each block handles one (head, seq) pair, computes scaled dot-product between
+  the query and cached keys across blocks referenced by a block table, applies softmax,
+  and accumulates weighted values into the output.'
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#3
+variant_key: single_query_cached_kv_attention
+focus:
+  target: "`cacheflow::single_query_cached_kv_attention_kernel` in csrc/attention_kernels.cu\
+    \ (with its `single_query_cached_kv_attention_launcher` dispatch and the `Vec`/`FloatVec`/`Qk_dot`/`block_sum`\
+    \ helpers in csrc/attention_utils.h and csrc/cuda_primitives.h) \u2014 a fused\
+    \ single-query (decode) attention kernel that reads K/V directly from the paged\
+    \ KV cache given `block_tables` and `context_lens`, computing scaled QK dot products,\
+    \ softmax, and the V-weighted sum entirely on-GPU. Exposed to Python as `attention_ops.single_query_cached_kv_attention`\
+    \ and called from `OPTCacheFlowAttention.single_query_cached_kv_attention` in\
+    \ cacheflow/models/attention.py."
+  source_baseline: 'The pre-PR PyTorch implementation deleted from `OPTCacheFlowAttention.single_query_cached_kv_attention`
+    in cacheflow/models/attention.py: a Python loop over generation tokens that, for
+    each token, gathers keys and values block-by-block from `key_cache`/`value_cache`
+    with `torch.stack` and then calls `_masked_attention` (a `torch.einsum` + `torch.softmax`
+    + `torch.einsum` reference). The same logic is preserved in this PR as `ref_single_query_cached_kv_attention`
+    / `ref_masked_attention` in tests/kernels/attention.py, which is the correctness
+    reference for the new kernel. The baseline is high-level PyTorch, not an existing
+    hand-written kernel.'
+  exclusions:
+  - "The value-cache layout change from [num_blocks, num_heads, block_size, head_size]\
+    \ to [num_blocks, num_heads, head_size, block_size] and the matching `tgt_value_idx`\
+    \ reindexing in `reshape_and_cache_kernel` (csrc/cache_kernels.cu) \u2014 a layout/plumbing\
+    \ change required by the new kernel, not a separately benchmarkable optimization."
+  - The cache-shape plumbing in `CacheEngine.get_value_block_shape` / `allocate_gpu_cache`
+    / `allocate_cpu_cache` (cacheflow/worker/cache_engine.py) and the `ops` -> `cache_ops`/`attention_ops`
+    module rename.
+  - "The block-size validation change in cacheflow/master/block_manager.py (dropping\
+    \ block_size 32) and the `dtype=torch.int` fix for `block_tables_tensor` in cacheflow/worker/worker.py\
+    \ \u2014 correctness/validation fixes."
+  - The setup.py extension-build changes adding the `attention_ops` extension.
+  - "Tests in tests/kernels/attention.py and tests/kernels/cache.py \u2014 reference/test\
+    \ code; `ref_single_query_cached_kv_attention` is the baseline, not a target."
+  - "Head-size specializations (32/64/80/96/128/160/192/256), block sizes 8 and 16,\
+    \ and the half/float dtype dispatch in `single_query_cached_kv_attention` \u2014\
+    \ micro-variations of the same kernel, i.e. workloads rather than variants."
+source_compile_modes:
+- compile_default
+architecture: sm70+
+task_format: 1

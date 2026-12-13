@@ -1,0 +1,37 @@
+pr_url: https://github.com/vllm-project/vllm/pull/22375
+repo: vllm-project/vllm
+pr_title: '[FEAT] [Performance] Add triton mrope to replace the torch code path'
+description: Triton kernel (_triton_qwen2vl_mrope_forward) that applies multimodal
+  rotary position embeddings to query and key tensors in-place
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#22375
+variant_key: triton_qwen2vl_mrope
+focus:
+  target: '`_triton_qwen2vl_mrope_forward` Triton kernel plus its `triton_mrope` launcher
+    in vllm/model_executor/layers/rotary_embedding/mrope.py, reached via the new `MRotaryEmbedding.forward_cuda`
+    when `positions.ndim == 2`. One program per token fuses the T/H/W mrope_section
+    cos/sin selection with the in-place half-rotate (neox-style) rotary update of
+    query and key.'
+  source_baseline: 'The pre-PR PyTorch path `MRotaryEmbedding.forward` in the same
+    file (kept in this PR, renamed to `forward_native`): it indexes `self.cos_sin_cache[positions]`,
+    chunks into cos/sin, rebuilds the multimodal cos/sin with `split(self.mrope_section,
+    dim=-1)` + `torch.cat`, then applies `apply_rotary_emb_dispatch` from rotary_embedding/common.py
+    separately to query and key with `view`/slice/`cat` reshapes. This is a genuine
+    high-level PyTorch baseline (no pre-existing custom mrope kernel), and it is the
+    same function the PR''s own benchmark and test compare against.'
+  exclusions:
+  - "benchmarks/kernels/benchmark_mrope.py \u2014 the PR's timing harness (`benchmark_mrope`,\
+    \ `generate_test_data`, `calculate_stats`, CSV writing); not an optimization."
+  - "tests/kernels/test_mrope.py \u2014 correctness test plumbing."
+  - The 1D/text-only fallback branch in `forward_cuda` (`apply_rotary_emb_dispatch`
+    on `positions.ndim == 1`), which is just the unchanged PyTorch path copied under
+    the new entry point.
+  - 'The dispatch plumbing: `self.use_triton = current_platform.is_cuda_alike()`,
+    the new `forward` wrapper choosing forward_cuda vs forward_native, and the added
+    `offsets` parameters.'
+  - "The `q.contiguous()` / `k.contiguous()` / `cos.contiguous()` / `sin.contiguous()`\
+    \ no-op guards and `triton.next_power_of_2` padding config in `triton_mrope` \u2014\
+    \ launcher setup for the same single kernel, not a separate variant."
+architecture: sm80+
+task_format: 1

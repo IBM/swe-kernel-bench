@@ -1,0 +1,47 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/2019
+repo: NVIDIA/TransformerEngine
+pr_title: '[PyTorch] Multi-tensor swizzle scaling factors for MXFP8 and fuse padding
+  zeros'
+description: A multi-tensor swizzle kernel (multi_tensor_swizzle_row/col_scaling_kernel)
+  that processes up to 64 MXFP8 scaling-factor tensors in a single CUDA launch by
+  packing tensor metadata into a struct argument and emulating a 2D grid via block_range
+  prefix sums; padding zeros are fused into the swizzle by checking original_M/original_K
+  bounds in registers.
+source_type: cuda
+target_type: cuda
+name: NVIDIA/TransformerEngine#2019 (multi_tensor_swizzle)
+variant_key: multi_tensor_swizzle
+focus:
+  target: '`multi_tensor_swizzle_row_scaling_kernel` and `multi_tensor_swizzle_col_scaling_kernel`
+    in transformer_engine/common/swizzle/swizzle.cu, plus their host driver `multi_tensor_swizzle_scaling_factors`
+    / `launch_multi_tensor_swizzle_scaling_factors`: a single batched launch that
+    swizzles the MXFP8 scale_inv of many tensors at once, packing per-tensor pointers/shapes
+    into a `MultiSwizzleArgs` struct and using a `block_range` prefix sum plus an
+    emulated 2D grid (`bid_x`/`bid_y`) to map each block to its tensor.'
+  source_baseline: "The pre-PR per-tensor loop in `te_general_grouped_gemm` (transformer_engine/pytorch/csrc/extensions/gemm.cpp),\
+    \ which called the EXISTING single-tensor `swizzle_scaling_factors` once per GEMM\
+    \ operand \u2014 i.e. 2*num_gemms separate launches of `swizzle_row_scaling_kernel`/`swizzle_col_scaling_kernel`.\
+    \ The baseline is that already-optimized hand-written CUDA swizzle kernel invoked\
+    \ in a loop, NOT a PyTorch/high-level reference; the win is launch batching (PR\
+    \ reports ~1.4x host, ~1.7x device with 8 experts), so a PyTorch strawman baseline\
+    \ would be wrong here."
+  exclusions:
+  - "The fused zero-padding masking inside `swizzle_row_scaling_kernel_impl`/`swizzle_col_scaling_kernel_impl`\
+    \ \u2014 a separate variant."
+  - "`multi_tensor_swizzle_scaling_factors` in transformer_engine/pytorch/csrc/util.cpp\
+    \ \u2014 PyTorch-side buffer allocation and TensorWrapper plumbing."
+  - "The `nvte_multi_tensor_swizzle_scaling_factors` C API declaration in include/transformer_engine/swizzle.h\
+    \ \u2014 plumbing."
+  - 'The row- vs column-scaling kernel pair: two layouts of one op, workloads not
+    variants.'
+  - "vec_load_size int/int2/int4 template instantiations \u2014 micro-variations of\
+    \ the same kernel."
+  - "`cuda_driver::ensure_context_exists()` added to `create_2D_tensor_map` in common/common.cu\
+    \ \u2014 unrelated correctness fix."
+  - "Replacing the `printf`+`exit` error path with `NVTE_CHECK_CUDA(cudaGetLastError())`\
+    \ \u2014 error handling cleanup."
+  - The comment-only fix to `MultiPaddingArgs` in common/util/padding.cu.
+  - "The `mkns` profile-shape change in benchmarks/linear/benchmark_grouped_linear.py\
+    \ \u2014 benchmark config."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,59 @@
+pr_url: https://github.com/vllm-project/vllm/pull/44340
+repo: vllm-project/vllm
+pr_title: '[Quant] Support compressed-tensors WNA8O8Int linears and WNInt embeddings'
+description: Triton kernel `_dequant_gather_kernel` that, in a single pass, gathers
+  embedding rows by token id, unpacks N-bit (2/4/8) INT weights from int32-packed
+  storage, and dequantizes with channel- or group-wise scales directly into the output
+  dtype.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#44340
+variant_key: dequant_gather
+focus:
+  target: "`_dequant_gather_kernel` (and its launcher `_dequant_gather_triton`) in\
+    \ vllm/model_executor/layers/quantization/compressed_tensors/compressed_tensors_embedding.py\
+    \ \u2014 a Triton kernel that, for a batch of token ids, gathers rows of an int32-packed\
+    \ INT2/4/8 embedding table, unpacks the sub-byte weights with a shift+mask+bias,\
+    \ applies the per-channel (num_groups==1) or per-group weight scale, and stores\
+    \ the result directly in the output dtype, all in one pass with no int8 intermediate\
+    \ and without ever densifying the packed weight. Grid is (num_ids, cdiv(hidden,\
+    \ BLOCK)); GROUP_SIZE==0 selects the channel-scale path."
+  source_baseline: "The PyTorch reference `_dequant_gather_torch` added in tests/kernels/quantization/test_quantized_embedding.py,\
+    \ which the PR checks the kernel against: it indexes the packed table (`weight_packed[ids]`),\
+    \ calls `compressed_tensors.compressors.pack_quantized.helpers.unpack_from_int32`\
+    \ to materialize an int8 tensor, casts it to the scale dtype, gathers `weight_scale[ids]`,\
+    \ and multiplies (reshaping to (n, num_groups, hidden//num_groups) for the group\
+    \ case). This is a materializing multi-pass eager baseline, not a pre-existing\
+    \ fast kernel \u2014 before this PR vLLM had no dequant-on-lookup path for pack-quantized\
+    \ VocabParallelEmbedding at all, so no hand-written CUDA kernel is being replaced."
+  exclusions:
+  - "`CompressedTensorsWNA8O8Int` in schemes/compressed_tensors_wNa8o8.py \u2014 a\
+    \ scheme/weight-registration class whose GEMM is the external `humming` library,\
+    \ not a kernel added here."
+  - "`fake_quant_static_int8` in schemes/compressed_tensors_wNa8o8.py \u2014 a two-line\
+    \ round/clamp/rescale applied around the GEMM, not a separately benchmarkable\
+    \ kernel."
+  - "`HummingLinearKernel` in vllm/model_executor/kernels/linear/mixed_precision/humming.py\
+    \ \u2014 a thin MPLinearKernel wrapper that calls `HummingMethod.forward_layer`\
+    \ from the out-of-tree humming package."
+  - "`convert_linear_layer_to_humming_standard` / `prepare_humming_layer` in utils/humming_utils.py\
+    \ \u2014 load-time weight relayout and layer-meta plumbing."
+  - "`_pack_int_quantized_weight` and `_take_act_scale` in compressed_tensors_wNa8o8.py\
+    \ \u2014 one-time process_weights_after_loading weight packing and scale extraction."
+  - "Scheme dispatch in compressed_tensors.py: `_is_wNa8o8_int`, the `output_activations`\
+    \ parsing, and the `VocabParallelEmbedding` branch in `get_quant_method` \u2014\
+    \ config plumbing that only selects the paths."
+  - "The `class CompressedTensorsEmbeddingWNA16Int` wrapper methods `create_weights`\
+    \ / `embedding` around the kernel \u2014 plumbing for the single kernel, not a\
+    \ second variant."
+  - tests/kernels/quantization/test_quantized_embedding.py as a test (its `_dequant_gather_torch`
+    is reused as the baseline, but the pytest harness itself is not the benchmark).
+  - "gemma4.py / gemma4_mm.py / gemma4_unified.py dtype fixes (using `vllm_config.model_config.dtype`\
+    \ instead of `embed_tokens.weight.dtype`) \u2014 correctness fixes for quantized\
+    \ embeddings that have no `.weight`."
+  - requirements bumps of compressed-tensors 0.15.0.1 -> 0.17.0 and humming-kernels
+    0.1.2 -> 0.1.4.
+  - "Micro-variations of the same kernel (num_bits 2/4/8, group vs channel scales,\
+    \ fp32 vs bf16, num_ids) \u2014 these are workloads of one kernel."
+architecture: sm80+
+task_format: 1

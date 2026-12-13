@@ -1,0 +1,37 @@
+pr_url: https://github.com/sgl-project/sglang/pull/4639
+repo: sgl-project/sglang
+pr_title: Speed up per token and per tensor quant by 15%
+description: Same quantization kernels with VEC_SIZE fixed at 16 elements (128-bit
+  aligned) and the FP8 output array written back with a single uint4 cast store, plus
+  a fixed AMD/ROCm conversion path and updated hidden_dim %16 check.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#4639 (per_tensor_quant_fp8)
+variant_key: per_tensor_quant_fp8
+focus:
+  target: '`per_tensor_quant_fp8_kernel` in sgl-kernel/csrc/gemm/per_tensor_quant_fp8.cu
+    (launched by `sgl_per_tensor_quant_fp8` in the same file, exposed as `sgl_kernel.sgl_per_tensor_quant_fp8`).
+    The PR raises the vector width to a fixed `VEC_SIZE = 16` elements and replaces
+    the per-element `#pragma unroll` store loop into `output` with one `*(uint4*)(output
+    + i * VEC_SIZE) = *(uint4*)output_arr;` 128-bit vectorized store.'
+  source_baseline: "The pre-PR version of this same hand-written CUDA kernel `per_tensor_quant_fp8_kernel`\
+    \ in sgl-kernel/csrc/gemm/per_tensor_quant_fp8.cu, which used `constexpr uint32_t\
+    \ vec_size = 16 / sizeof(T)` (8 elements for fp16/bf16) and stored results with\
+    \ a scalar loop `for (j...) output[i * vec_size + j] = output_arr[j];`. The baseline\
+    \ is that already-vectorized kernel, NOT a PyTorch or vLLM strawman \u2014 the\
+    \ PR reports ~15% over it. A PyTorch reference (`(x * (1/scale)).clamp(-448, 448).to(float8_e4m3fn)`)\
+    \ may serve only as a correctness check."
+  exclusions:
+  - "`per_token_quant_fp8_kernel` in sgl-kernel/csrc/gemm/per_token_quant_fp8.cu \u2014\
+    \ a separate variant."
+  - "`per_tensor_absmax_kernel` in the same file \u2014 untouched by the PR; keep\
+    \ it fixed on both sides when benchmarking the dynamic (is_static=false) path,\
+    \ or benchmark the static path where the scale is given."
+  - "The ROCm/AMD fix renaming the undefined `value` to `val` in the `__hip_cvt_float_to_fp8`\
+    \ calls \u2014 a compile/correctness fix."
+  - "The scalar remainder tail loop after `remaining_start` \u2014 unchanged logic,\
+    \ only the `vec_size` -> `VEC_SIZE` rename."
+  - Test and benchmark files sgl-kernel/tests/test_per_tensor_quant_fp8.py and sgl-kernel/benchmark/bench_per_tensor_quant_fp8.py.
+architecture: sm90+
+task_format: 1

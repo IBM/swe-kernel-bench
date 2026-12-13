@@ -1,0 +1,53 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/11662
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[TRTLLM-11090][perf] Improve fp8 (per-tensor) quant kernel by vectorized
+  load/store'
+description: "A specialized `scaleMatrixPerTensorVec` kernel for bf16\u2192fp8_e4m3\
+  \ PER_TENSOR quantization that processes 8 elements per thread using 128-bit float4\
+  \ loads, unrolled bf16x2\u2192float2\u2192fp8x2 conversions with a precomputed reciprocal\
+  \ scale factor, 64-bit uint2 stores, a scalar tail loop, alignment checks, grid-size\
+  \ sizing based on numel, and PDL launch attributes."
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#11662
+variant_key: scale_matrix_per_tensor_vec
+focus:
+  target: "`scaleMatrixPerTensorVec<QUANTIZE, T_S>` in cpp/tensorrt_llm/common/cudaFp8Utils.cu\
+    \ \u2014 a new vectorized bf16 -> fp8_e4m3 PER_TENSOR quantization kernel: 128-bit\
+    \ (float4) loads of 8 bf16 values per thread, `__bfloat1622float2` + `__nv_cvt_float2_to_fp8x2`\
+    \ conversion of 4 pairs, and a 64-bit (uint2) store of 8 fp8 values, plus a scalar\
+    \ tail loop for numel not divisible by 8. Includes its grid-sizing helper `scaleMatrixVecGridSize`\
+    \ (CTA_SIZE=256, grid capped at kMaxGridDim=65536) and the dispatch in `invokeQuantizeMatrix`\
+    \ that selects it when quantize_mode == QuantizeMode::PER_TENSOR, the type combination\
+    \ matches `CanUseVecPerTensor` (fp8_e4m3 out, bf16 in, float or bf16 scale), and\
+    \ input/output pointers are float4/uint2-aligned."
+  source_baseline: "The pre-PR scalar path this replaces: the existing hand-written\
+    \ CUDA kernel `scaleMatrix<QuantizeMode::PER_TENSOR, true, T_OUT, T_S, T_IN>`\
+    \ in the same file (cpp/tensorrt_llm/common/cudaFp8Utils.cu), launched by `invokeQuantizeMatrix`\
+    \ with a fixed dim3 grid(1024), block(CTA_SIZE=256), which loops one element at\
+    \ a time doing `output[i] = T_OUT(scale<QUANTIZE>(float(input[i]), float(input_scale[0])))`.\
+    \ The baseline is this already-existing CUDA kernel, NOT a PyTorch reference \u2014\
+    \ do not build a high-level torch strawman such as `(x / scale).to(torch.float8_e4m3fn)`;\
+    \ that kernel is still in the file and remains the fallback when the mode/type/alignment\
+    \ checks fail. Both kernels are reachable end-to-end through `invokeQuantizeMatrix`\
+    \ from `e4m3_quantize_helper` in cpp/tensorrt_llm/thop/fp8Op.cpp (ops `static_quantize_e4m3_per_tensor`\
+    \ and `quantize_e4m3_per_tensor`)."
+  exclusions:
+  - "The PER_CHANNEL and PER_TOKEN branches of `scaleMatrix` \u2014 untouched by this\
+    \ PR and still the only path for those modes."
+  - "The dequantize path `invokeDequantizeMatrix` \u2014 untouched; it still launches\
+    \ scalar `scaleMatrix` with QUANTIZE=false, so the QUANTIZE=false instantiation\
+    \ of the new kernel is never used."
+  - "The dynamic-scale max-reduction that computes the scale for `quantize_e4m3_per_tensor`\
+    \ in cpp/tensorrt_llm/thop/fp8Op.cpp \u2014 unchanged by this PR; only the quantize\
+    \ kernel it feeds got faster."
+  - "The `CanUseVecPerTensor` type traits, the float4/uint2 alignment check, and the\
+    \ PDL `cudaLaunchKernelEx` / `cudaLaunchAttributeProgrammaticStreamSerialization`\
+    \ launch plumbing \u2014 dispatch plumbing for this one kernel, not a separate\
+    \ optimization."
+  - "The copyright year bump and the added `#include <cstdint>` \u2014 cosmetic."
+  - "tests/unittest/trt/quantization/test_fp8_quantization.py::test_quantization_per_tensor_scales\
+    \ \u2014 pre-existing test reused for correctness, not a new code path."
+architecture: sm90+
+task_format: 1

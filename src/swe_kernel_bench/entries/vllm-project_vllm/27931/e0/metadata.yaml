@@ -1,0 +1,44 @@
+pr_url: https://github.com/vllm-project/vllm/pull/27931
+repo: vllm-project/vllm
+pr_title: '[Kernel] Optimize rms_norm kernel'
+description: The kernels are templated on VEC_SIZE, dispatched at runtime to the largest
+  safe vector width (gcd(16/sizeof(scalar_t), hidden_size)) so both the reduction
+  and the normalize/write-back loop use vec_n_t vectorized loads and stores; block
+  size is also reduced to at most 256 threads when num_tokens >= 256 to raise SM concurrency.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#27931 (rms_norm_vectorized)
+variant_key: rms_norm_vectorized
+focus:
+  target: '`vllm::rms_norm_kernel<scalar_t, VEC_SIZE>` in csrc/layernorm_kernels.cu,
+    together with its `rms_norm(...)` launcher in the same file. The AFTER templates
+    the kernel on `VEC_SIZE`, rewrites the normalize/write loop to do vectorized `vec_n_t<scalar_t,
+    VEC_SIZE>` loads of input and weight and vectorized stores to out, and in the
+    launcher picks `calculated_vec_size = std::gcd(16 / sizeof(scalar_t), hidden_size)`
+    with `block_size = min(hidden_size / vec_size, max_block_size)` where `max_block_size`
+    drops from 1024 to 256 once `num_tokens >= 256`.'
+  source_baseline: "The pre-PR `vllm::rms_norm_kernel<scalar_t>` in csrc/layernorm_kernels.cu\
+    \ at base commit da786e33 \u2014 an existing hand-written CUDA kernel, NOT a PyTorch\
+    \ strawman. It already vectorized the variance read via `vllm::vectorize_read_with_alignment<8>`\
+    \ and used a cub `BlockReduce`; the parts that were slow and that this PR changes\
+    \ are (a) the scalar elementwise normalize/write loop `out[...] = ((scalar_t)(x\
+    \ * s_variance)) * weight[idx]` and (b) the fixed launch config `dim3 block(std::min(hidden_size,\
+    \ 1024))`. The baseline must keep the pre-PR vectorized variance pass and block\
+    \ reduce so the measured delta is the write-path vectorization plus block-size\
+    \ heuristic, not a reimplementation of RMS norm."
+  exclusions:
+  - "`rms_norm_static_fp8_quant_kernel` in csrc/layernorm_quant_kernels.cu \u2014\
+    \ the sibling variant, a different op with fp8 output."
+  - "The `VLLM_DISPATCH_VEC_SIZE` macro added to csrc/dispatch_utils.h \u2014 dispatch\
+    \ plumbing shared by both kernels, not an optimization on its own."
+  - "`fused_add_rms_norm_kernel` and its `_typeConvert`/`_f16Vec` specializations\
+    \ in csrc/layernorm_kernels.cu \u2014 untouched by this PR."
+  - "The residual / `fused_add_rms_norm` paths exercised by benchmarks/kernels/benchmark_rmsnorm.py\
+    \ \u2014 unchanged."
+  - "tests/kernels/core/test_layernorm.py and the PR's benchmark tables \u2014 test/reporting\
+    \ only."
+  - "Choice of a particular VEC_SIZE (16/8/4/2/1) or hidden_size \u2014 these are\
+    \ workloads of the one kernel, not separate variants."
+architecture: sm80+
+task_format: 1

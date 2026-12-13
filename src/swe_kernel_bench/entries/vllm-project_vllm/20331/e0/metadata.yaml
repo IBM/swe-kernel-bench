@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/20331
+repo: vllm-project/vllm
+pr_title: '[Perf] Optimize Vectorization Utils for Int 8 Quantization Kernels'
+description: The AFTER version introduces vectorize_read_with_alignment (a read-only
+  vectorized traversal helper with a fast path when the pointer and length are already
+  16-byte/VEC_SIZE aligned) and uses it in the int8 quant reduction loops, plus adds
+  the same aligned fast path to vectorize_with_alignment, so loads are issued as wide
+  vector accesses to improve memory throughput.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#20331 (vectorize_read_with_alignment)
+variant_key: vectorize_read_with_alignment
+focus:
+  target: The new read-only helper `vectorize_read_with_alignment<16>` (plus its `DefaultReadVecOp`
+    functor and scalar-op overload) added in csrc/quantization/vectorization_utils.cuh,
+    as consumed by the reduction passes of `dynamic_scaled_int8_quant_kernel` (absmax
+    pass) and `dynamic_scaled_int8_azp_quant_kernel` (MinMax pass) in csrc/quantization/compressed_tensors/int8_quant_kernels.cu.
+  source_baseline: "The pre-PR hand-written scalar strided reduction loops those two\
+    \ kernels used: `for (int i = tid; i < hidden_size; i += stride) { thread_max\
+    \ = fmaxf(thread_max, fabsf((float)row_in[i])); }` in dynamic_scaled_int8_quant_kernel\
+    \ and `for (int i = tid; i < hidden_size; i += stride) { thread_mm += (float)row_in[i];\
+    \ }` in dynamic_scaled_int8_azp_quant_kernel. The baseline is ALREADY an existing\
+    \ hand-written CUDA kernel whose quantize pass is vectorized and whose block reduction\
+    \ uses cub::BlockReduce \u2014 only the read/reduce loop was scalar. Do NOT build\
+    \ a PyTorch/reference strawman (e.g. tests/kernels/quant_utils.ref_dynamic_per_token_quant)\
+    \ as the BEFORE; the before/after must be the same CUDA kernel differing only\
+    \ in the scalar-loop vs vectorized-read reduction pass."
+  exclusions:
+  - "The aligned fast path added to `vectorize_with_alignment` in vectorization_utils.cuh\
+    \ \u2014 a separate variant."
+  - The quantize (write) passes of both dynamic kernels, which already called `vectorize_with_alignment<16>`
+    before the PR and are unchanged by this variant.
+  - '`static_scaled_int8_quant_kernel` and `static_scaled_int8_azp_quant_kernel`,
+    which have no reduction pass and are untouched by this variant.'
+  - The cub::BlockReduce / MinMax struct / azp scale-zero-point math, which the PR
+    does not change.
+  - "tests/kernels/quantization/test_int8_quant.py and the `opcheck` plumbing \u2014\
+    \ tests, not optimizations."
+architecture: sm70+
+task_format: 1

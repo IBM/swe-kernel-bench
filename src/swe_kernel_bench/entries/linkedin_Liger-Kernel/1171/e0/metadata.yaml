@@ -1,0 +1,43 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/1171
+repo: linkedin/Liger-Kernel
+pr_title: '[Feature] Add Triton kernel for ReLU Squared activation'
+description: Fuses relu + square into a single Triton kernel pass, replacing two separate
+  PyTorch ops that allocate an intermediate buffer.
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#1171
+variant_key: relu_squared
+focus:
+  target: 'The Triton ReLU-squared activation in `src/liger_kernel/ops/relu_squared.py`:
+    `_relu_squared_forward_kernel` (fused `y = max(x,0)^2` in one pass) plus `_relu_squared_backward_kernel`
+    (`dX = dY * 2 * relu(X)`), driven by the `relu_squared_forward` / `relu_squared_backward`
+    launchers and the `LigerReLUSquaredFunction` autograd Function. One program per
+    row, BLOCK_SIZE/num_warps from `calculate_settings(n_cols)`, no float32 upcasting.'
+  source_baseline: "The eager PyTorch composition of the same math, which this kernel\
+    \ replaces: `torch.square(torch.nn.functional.relu(x))` \u2014 spelled out in\
+    \ this PR as `TorchReLUSquared` in both `test/transformers/test_relu_squared.py`\
+    \ and `benchmark/scripts/benchmark_relu_squared.py`, and matching HF transformers'\
+    \ `ReLUSquaredActivation`. There is NO pre-existing Liger/Triton ReLU-squared\
+    \ kernel in the repo before this PR (`src/liger_kernel/ops/relu_squared.py` is\
+    \ newly added), so the baseline is genuinely the multi-kernel eager PyTorch path\
+    \ (separate relu and square launches, plus autograd-saved intermediate), not another\
+    \ hand-written kernel."
+  exclusions:
+  - "`LigerReLUSquared` nn.Module wrapper in `src/liger_kernel/transformers/relu_squared.py`\
+    \ \u2014 thin plumbing over the same kernel."
+  - "`liger_relu_squared()` functional API added to `src/liger_kernel/transformers/functional.py`\
+    \ \u2014 plumbing, same kernel."
+  - "Export lines added to `src/liger_kernel/ops/__init__.py` and `src/liger_kernel/transformers/__init__.py`\
+    \ (`__all__`) \u2014 plumbing."
+  - "`test/transformers/test_relu_squared.py` \u2014 tests; its `TorchReLUSquared`\
+    \ is the reference, not a separate variant."
+  - "`benchmark/scripts/benchmark_relu_squared.py` \u2014 the PR's own benchmark harness,\
+    \ not an optimization."
+  - "Benchmark result rows appended to `benchmark/data/all_benchmark_data.csv` \u2014\
+    \ data only."
+  - 'Do not treat forward and backward as two variants: they are the fwd/bwd halves
+    of a single autograd op, exercised together.'
+  - Dtype and shape sweeps in the PR (float32/bfloat16, hidden sizes 128..16384, non-power-of-2
+    columns) are workloads of this one kernel, not separate variants.
+architecture: sm80+
+task_format: 1

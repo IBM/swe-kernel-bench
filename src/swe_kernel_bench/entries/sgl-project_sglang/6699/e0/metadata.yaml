@@ -1,0 +1,41 @@
+pr_url: https://github.com/sgl-project/sglang/pull/6699
+repo: sgl-project/sglang
+pr_title: '[EP] Add cuda kernel for moe_ep_pre_reorder'
+description: CUDA kernel that, for each token, iterates over its topk expert assignments,
+  applies optional per-token or per-expert scale, and vectorized-copies the hidden
+  vector into the destination position in gateup_input.
+source_type: triton
+target_type: cuda
+name: sgl-project/sglang#6699
+variant_key: ep_moe_pre_reorder
+focus:
+  target: "`ep_pre_reorder_cuda_kernel` and its host launcher `ep_moe_pre_reorder`\
+    \ in sgl-kernel/csrc/moe/ep_moe_reorder_kernel.cu \u2014 the new CUDA implementation\
+    \ of the EP MoE pre-reorder scatter: one block per token, looping over `topk`\
+    \ expert slots, skipping experts outside [start_expert_id, end_expert_id], and\
+    \ copying the token's hidden vector into `gateup_input[src2dst[k]]` scaled by\
+    \ `1/a1_scales[...]` using 16-byte vectorized load/store (`flashinfer::vec_t<float,\
+    \ 4>`)."
+  source_baseline: "The pre-existing hand-written Triton kernel `pre_reorder_triton_kernel`\
+    \ in python/sglang/srt/layers/moe/ep_moe/kernels.py, which performs the same scatter\
+    \ with a masked `BLOCK_SIZE` loop over hidden_size. This is the real BEFORE \u2014\
+    \ the PR's own benchmark sgl-kernel/benchmark/bench_moe_ep_pre_reorder.py compares\
+    \ 'cuda' against 'triton' on identical tensors. Do NOT invent a naive PyTorch\
+    \ gather/scatter strawman: the baseline is an already-fast Triton kernel and the\
+    \ claimed win is only 10-20%."
+  exclusions:
+  - 'Build/registration plumbing: the `csrc/moe/ep_moe_reorder_kernel.cu` entry in
+    sgl-kernel/CMakeLists.txt, the `m.def`/`m.impl` block in sgl-kernel/csrc/common_extension.cc,
+    and the declaration in sgl-kernel/include/sgl_kernel_ops.h.'
+  - 'Python binding glue: the `ep_moe_pre_reorder` wrapper in sgl-kernel/python/sgl_kernel/moe.py
+    and its re-export in sgl-kernel/python/sgl_kernel/__init__.py.'
+  - "The benchmark harness sgl-kernel/benchmark/bench_moe_ep_pre_reorder.py \u2014\
+    \ a measurement script, not an optimization (use it only as a source of realistic\
+    \ shapes)."
+  - "The `use_per_token_if_dynamic` scale-lookup branch (per-token `a1_scales[token_idx]`\
+    \ vs per-expert `a1_scales[expert_id - start_expert_id]`) \u2014 a workload/config\
+    \ knob inside the same kernel, not a separately benchmarkable variant."
+  - "Vectorization width / block_size=512 choices \u2014 micro-variations of this\
+    \ one kernel, not separate variants."
+architecture: sm70+
+task_format: 1

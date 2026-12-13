@@ -1,0 +1,60 @@
+pr_url: https://github.com/vllm-project/vllm/pull/6338
+repo: vllm-project/vllm
+pr_title: '[Core] draft_model_runner: Implement prepare_inputs on GPU for advance_step'
+description: "A CUDA kernel (advance_step) that, per query, writes sampled_token_ids\
+  \ into input_tokens, increments seq_lens, updates input_positions, and computes\
+  \ slot_mapping from block_tables \u2014 all in-place on GPU."
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#6338
+variant_key: advance_step
+focus:
+  target: '`prepare_inputs::advance_step_kernel<num_threads>` in csrc/prepare_inputs/advance_step.cu
+    (launched by `prepare_inputs::advance_step`, bound as `ops.advance_step` via csrc/torch_bindings.cpp
+    and vllm/_custom_ops.py). One thread per query updates, entirely on GPU: `input_tokens[i]
+    = sampled_token_ids[i]`, `seq_lens[i] += 1`, `input_positions[i] = seq_lens[i]
+    - 1`, and `slot_mapping[i] = block_tables[i][pos / block_size] * block_size +
+    pos % block_size`.'
+  source_baseline: "The pre-PR CPU path for advancing draft-model decode inputs: `TP1DraftModelRunner.prepare_model_input`/`update_model_input`\
+    \ in vllm/spec_decode/draft_model_runner.py, which cached `seq_group_metadata_list`\
+    \ and re-ran the full `ModelRunner.prepare_model_input` each step after `MultiStepWorker._append_new_tokens`\
+    \ mutated sequence state on the host. The baseline is therefore host-side Python/PyTorch\
+    \ tensor construction plus H2D copies (NOT an existing hand-written CUDA kernel)\
+    \ \u2014 an equivalent PyTorch/torch-op reference that indexes `block_tables`\
+    \ with a gather and does the same increments and slot arithmetic is the correct\
+    \ BEFORE. Note the kernel's own correctness reference is the in-repo `verify_tensor`\
+    \ shape/dtype contract: input_tokens/input_positions/slot_mapping are int64, seq_lens/block_tables\
+    \ are int32, sampled_token_ids is (num_queries, 1) int64, and rows in [num_queries,\
+    \ num_seqs) are left untouched (cuda-graph padding)."
+  exclusions:
+  - "Sampler sampling-tensor reuse: `Sampler._init_sampling_tensors` plus the `reuse_sampling_tensors`\
+    \ branch in `Sampler.forward` (vllm/model_executor/layers/sampler.py) \u2014 caches\
+    \ `SamplingTensors.from_sampling_metadata` across identical decode steps; a host-side\
+    \ pinned-memory/H2D setup saving, no GPU kernel changed."
+  - "Sampler CPU-output skipping: the `skip_sampler_cpu_output` gates in `Sampler.forward`,\
+    \ `_sample_with_torch` and `_build_sampler_output` (vllm/model_executor/layers/sampler.py)\
+    \ \u2014 elides `_get_logprobs` and Python `SequenceOutput` construction; removes\
+    \ a GPU->CPU sync and Python object building, not a kernel optimization."
+  - "The `skip_sampler_cpu_output` / `reuse_sampling_tensors` fields added to `SamplingMetadata.__init__`\
+    \ (vllm/model_executor/sampling_metadata.py) \u2014 plumbing for the two sampler\
+    \ changes above."
+  - "The `logits.div_(temperatures.unsqueeze_(...))` -> `unsqueeze(...)` change in\
+    \ sampler.py \u2014 an in-place-mutation correctness fix required by tensor reuse,\
+    \ not an optimization."
+  - "Host-side validation and metadata bookkeeping in vllm/spec_decode/draft_model_runner.py:\
+    \ `_update_flash_attn_metadata`, `_update_sampling_metadata`, `supports_gpu_multi_step`,\
+    \ and the `_gpu_advance_step` wrapper's assertions/`_model_input_cls` reconstruction\
+    \ \u2014 plumbing and assertion code around the kernel call."
+  - "The `verify_tensor` host-side shape/dtype checker in advance_step.cu and the\
+    \ `logging`/`debug_advance_input` debug printfs \u2014 argument validation and\
+    \ debug output, not benchmarkable compute."
+  - 'Build and binding plumbing: the CMakeLists.txt source entry, the `advance_step`
+    declaration in csrc/ops.h, the csrc/torch_bindings.cpp registration, and the `advance_step`
+    wrapper in vllm/_custom_ops.py.'
+  - "Tests: `test_use_draft_model_runner_advance_step` in tests/spec_decode/test_multi_step_worker.py\
+    \ and the conftest.py change \u2014 they mock `_gpu_advance_step` and assert dispatch,\
+    \ exercising no kernel."
+  - "Multi-step dispatch changes in vllm/spec_decode/multi_step_worker.py (routing\
+    \ to the GPU multi-step path) \u2014 scheduling/plumbing."
+architecture: sm70+
+task_format: 1

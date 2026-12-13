@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/21229
+repo: vllm-project/vllm
+pr_title: '[Feature][Kernel]FusedMoE LoRA'
+description: Adds (1) a CUDA kernel moe_lora_align_sum_kernel that, per LoRA, computes
+  sorted_token_ids, expert_ids, and num_tokens_post_pad aligned to block_size (an
+  MoE-align variant filtered by token_lora_mapping), and (2) a Triton fused_moe_lora
+  op that fuses the LoRA A/B GEMMs with MoE expert dispatch using the alignment outputs.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#21229 (fused_moe_lora)
+variant_key: fused_moe_lora
+focus:
+  target: "The Triton kernel `_fused_moe_lora_kernel` and its host driver `_fused_moe_lora`\
+    \ in vllm/lora/ops/triton_ops/fused_moe_lora_op.py \u2014 a grouped/block-sparse\
+    \ GEMM that applies per-LoRA, per-expert shrink (x @ lora_a^T) then expand (@\
+    \ lora_b^T) for a FusedMoE layer, launched twice over a 3D grid (M*N tiles, slice_id,\
+    \ lora_idx) with a pointer LUT (`_get_ptr`) so multiple LoRA adapters and multiple\
+    \ weight slices are handled in one launch."
+  source_baseline: 'The `use_torch` reference in tests/lora/test_fused_moe_lora_kernel.py
+    added by this PR: a per-token Python loop doing `hidden_states[i] @ lora_a[x].T
+    @ lora_b[x].T` for each of the top_k experts, using the token''s LoRA index. There
+    was no pre-PR MoE LoRA path in vLLM at all (FusedMoE did not support LoRA), so
+    the BEFORE is this dense PyTorch gather-and-matmul reference, not an existing
+    fast kernel.'
+  exclusions:
+  - "The CUDA `moe_lora_align_sum_kernel` in csrc/moe/moe_lora_align_sum_kernels.cu\
+    \ \u2014 a separate variant; treat its outputs (sorted_token_ids, expert_ids,\
+    \ num_tokens_post_padded) as given inputs."
+  - "The `FusedMoEWithLoRA` layer wrapper and its fwd/act/moe_sum decorators in vllm/lora/layers/fused_moe.py\
+    \ \u2014 plumbing."
+  - "`add_lora_fused_moe` in vllm/lora/punica_wrapper/punica_gpu.py and the abstract\
+    \ stub in punica_base.py \u2014 dispatch plumbing."
+  - LoRA weight-loading changes in vllm/lora/models.py, vllm/lora/utils.py, vllm/lora/worker_manager.py.
+  - Model/MoE plumbing in fused_marlin_moe.py, fused_moe.py, modular_kernel.py, deepseek_v2.py,
+    gpt_oss.py, olmoe.py.
+  - End-to-end model tests (test_deepseekv2_tp.py, test_olmoe_tp.py, test_qwen3moe_tp.py,
+    test_gptoss.py), tests/lora/conftest.py, and .buildkite/test-pipeline.yaml.
+  - "The BLOCK_SIZE_M/N/K and GROUP_SIZE_M config values \u2014 workload knobs of\
+    \ one kernel, not separate variants."
+architecture: sm80+
+task_format: 1

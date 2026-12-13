@@ -1,0 +1,49 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/1456
+repo: NVIDIA/TransformerEngine
+pr_title: Parallel Cross Entropy using online softmax
+description: 'Triton kernels implementing parallel cross-entropy with online softmax:
+  a first pass kernel computes per-row max/sum/X_y, a second kernel reduces across
+  TP ranks, computes loss, and writes gradients in-place into the input tensor (fused
+  forward+backward).'
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TransformerEngine#1456
+variant_key: online_softmax_cross_entropy
+focus:
+  target: 'The fused online-softmax cross-entropy forward in transformer_engine/pytorch/triton/cross_entropy.py:
+    the `cross_entropy_forward` entry point and the two Triton kernels it launches
+    back-to-back, `online_softmax_kernel` (streaming per-row max `m` and sum `d`,
+    plus the target logit `X_y`) and `cross_entropy_kernel` (which consumes the `m_d_X_y`
+    buffer, writes the input gradient in-place into `X_ptr`, and computes the per-row
+    loss). Exposed to users as `parallel_cross_entropy` via `CrossEntropyFunction`
+    in transformer_engine/pytorch/cross_entropy.py.'
+  source_baseline: 'There is no pre-PR TransformerEngine implementation - both files
+    are new, so the BEFORE is the PyTorch reference the PR''s own test checks against:
+    `torch.nn.CrossEntropyLoss(label_smoothing=..., reduction=''mean''|''none'')`
+    applied to a (B*SQ, V) logits tensor plus a (B*SQ,) target tensor, as used as
+    `self.ref_loss_func` in tests/pytorch/test_parallel_cross_entropy.py. That reference
+    materializes a full softmax/log-softmax over the vocab dimension and a separate
+    autograd backward; the Triton path replaces it with two streaming passes and an
+    in-place gradient computed during the forward. Measure the forward loss+gradient
+    computation (single device, world_size=1, dist_process_group=None) against that
+    eager PyTorch loss.'
+  exclusions:
+  - '`element_mul_kernel` and `cross_entropy_backward` - the backward is a trivial
+    in-place elementwise scale by `grad_output`, skipped entirely when `grad_output
+    == 1.0`; plumbing, not a separately benchmarkable optimization.'
+  - 'The distributed/tensor-parallel path: `dist.all_gather_into_tensor` on `m_d_X_y`
+    and the `world_size > 1` cross-rank reduction loop inside `cross_entropy_kernel`
+    - multi-GPU communication, not a single-kernel benchmark.'
+  - The `torch.autograd.Function` wrapper `CrossEntropyFunction` and the `parallel_cross_entropy`
+    alias in transformer_engine/pytorch/cross_entropy.py - autograd plumbing around
+    the one kernel path.
+  - tests/pytorch/test_parallel_cross_entropy.py and its registration in qa/L0_pytorch_unittest/test.sh
+    - tests only.
+  - The `parallel_cross_entropy` autoapifunction entry in docs/api/pytorch.rst, the
+    export in transformer_engine/pytorch/__init__.py, and the commented-out `triton`
+    requirement in setup.py - docs/packaging.
+  - 'Micro-variations that are workloads rather than variants: `label_smoothing >
+    0` vs `== 0`, `reduce_loss` True/False, bf16 vs fp32 input, and the (B, SQ, V)
+    vs (SQ, B, V) swapped-dim layout.'
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,38 @@
+pr_url: https://github.com/vllm-project/vllm/pull/27931
+repo: vllm-project/vllm
+pr_title: '[Kernel] Optimize rms_norm kernel'
+description: The kernels are templated on VEC_SIZE, dispatched at runtime to the largest
+  safe vector width (gcd(16/sizeof(scalar_t), hidden_size)) so both the reduction
+  and the normalize/write-back loop use vec_n_t vectorized loads and stores; block
+  size is also reduced to at most 256 threads when num_tokens >= 256 to raise SM concurrency.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#27931 (rms_norm_static_fp8_quant_vectorized)
+variant_key: rms_norm_static_fp8_quant_vectorized
+focus:
+  target: '`vllm::rms_norm_static_fp8_quant_kernel<scalar_t, fp8_type, VEC_SIZE>`
+    in csrc/layernorm_quant_kernels.cu, together with its `rms_norm_static_fp8_quant(...)`
+    launcher in the same file. The AFTER templates on `VEC_SIZE`, replaces the scalar
+    normalize+quantize loop with vectorized `vec_n_t<scalar_t, VEC_SIZE>` loads of
+    input and weight (output stays scalar fp8 stores through `scaled_fp8_conversion<true,
+    fp8_type>`), and picks `calculated_vec_size = std::gcd(16 / sizeof(scalar_t),
+    hidden_size)` with `max_block_size` of 1024 for `num_tokens < 256` and 256 otherwise.'
+  source_baseline: "The pre-PR `vllm::rms_norm_static_fp8_quant_kernel<scalar_t, fp8_type>`\
+    \ in csrc/layernorm_quant_kernels.cu at base commit da786e33 \u2014 an existing\
+    \ hand-written CUDA kernel, NOT a PyTorch strawman. Like the plain kernel it already\
+    \ used `vllm::vectorize_read_with_alignment<8>` plus a cub `BlockReduce` for the\
+    \ variance; the BEFORE to preserve is its scalar tail loop that re-read `input[...]`\
+    \ and `weight[idx]` one element at a time before `scaled_fp8_conversion`, and\
+    \ its fixed `dim3 block(std::min(hidden_size, 1024))`."
+  exclusions:
+  - "`rms_norm_kernel` in csrc/layernorm_kernels.cu \u2014 the sibling variant, fp16/bf16\
+    \ output rather than fp8."
+  - "The `VLLM_DISPATCH_VEC_SIZE` macro added to csrc/dispatch_utils.h \u2014 shared\
+    \ dispatch plumbing."
+  - "`fused_add_rms_norm_static_fp8_quant_kernel` in csrc/layernorm_quant_kernels.cu\
+    \ \u2014 untouched by this PR."
+  - "Dynamic-scale / per-token fp8 quant paths \u2014 not part of this PR."
+  - "tests/kernels/core/test_layernorm.py \u2014 test only."
+architecture: sm90+
+task_format: 1

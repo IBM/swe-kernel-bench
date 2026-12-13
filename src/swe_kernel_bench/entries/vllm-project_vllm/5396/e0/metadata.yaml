@@ -1,0 +1,39 @@
+pr_url: https://github.com/vllm-project/vllm/pull/5396
+repo: vllm-project/vllm
+pr_title: '[Kernel] Vectorized FP8 quantize kernel'
+description: The optimized scaled_fp8_quant_kernel reciprocates the scale once so
+  conversions use multiplications, reinterprets input/output as 4-wide vector types
+  (vec4_t / float8x4_t) for 8-byte loads and 4-byte stores, unrolls the grid-stride
+  loop by 4 for better ILP, and adds a scalar tail loop for element counts not divisible
+  by 4.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#5396
+variant_key: scaled_fp8_quant_vectorized
+focus:
+  target: "`scaled_fp8_quant_kernel` in csrc/quantization/fp8/common.cu \u2014 per-tensor\
+    \ FP8 (e4m3) quantization rewritten to load/store 4 elements at a time via the\
+    \ new `vec4_t<scalar_t>` and `float8x4_t` packed structs, with `#pragma unroll\
+    \ 4` over the vectorized loop, a scalar tail loop for `num_elems % 4`, and `scaled_fp8_conversion`\
+    \ taking a precomputed `inverted_scale` so the per-element divide becomes a multiply."
+  source_baseline: "The pre-PR version of the same CUDA kernel `scaled_fp8_quant_kernel`\
+    \ in csrc/quantization/fp8/common.cu: a scalar grid-stride `while (i < num_elems)\
+    \ { out[i] = scaled_fp8_conversion(input[i], *scale); }` loop where `scaled_fp8_conversion`\
+    \ divided by `scale` per element. The baseline is this existing hand-written CUDA\
+    \ kernel, NOT a PyTorch strawman \u2014 do not benchmark against `quantize_ref`\
+    \ from tests/quantization/test_fp8.py, which exists only as a correctness reference\
+    \ (it may still be used to verify numerics)."
+  exclusions:
+  - "`segmented_max_reduction` in csrc/quantization/fp8/common.cu \u2014 the dynamic-scale\
+    \ max reduction is untouched by this PR."
+  - "`atomicMaxFloat` helper in csrc/quantization/fp8/common.cu \u2014 unchanged."
+  - "The new `test_scaled_fp8_quant` test and `quantize_ref`/`per_tensor_dequantize`\
+    \ helpers in tests/quantization/test_fp8.py \u2014 tests/correctness only."
+  - "The `batch_dim_padding` path of `scaled_fp8_quant` in vllm/_custom_ops.py \u2014\
+    \ pre-existing plumbing merely exercised by the new test."
+  - "Treating the inverted scale, the 4x unroll, and the vec4 load/store as three\
+    \ separate variants \u2014 they are inseparable micro-optimizations of the same\
+    \ kernel body."
+architecture: sm90+
+task_format: 1

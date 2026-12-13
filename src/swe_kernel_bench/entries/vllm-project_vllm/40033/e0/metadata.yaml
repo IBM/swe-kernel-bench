@@ -1,0 +1,40 @@
+pr_url: https://github.com/vllm-project/vllm/pull/40033
+repo: vllm-project/vllm
+pr_title: '[NVFP4][Hopper/AMD Instinct] Add Triton kernels for NVFP4 dequantization
+  and QDQ emulation'
+description: 'Two Triton kernels: (1) NVFP4 dequantization that unpacks 4-bit packed
+  bytes, decodes E2M1 magnitude via binary-tree lookup, applies per-block FP8 scales
+  and a global scale to produce bf16 output; (2) Fused quantize-dequantize emulation
+  kernel that computes per-group scales, rounds to FP4 representable values, and dequantizes
+  back, using 2D tiling for coalesced access.'
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#40033 (triton_nvfp4_quant_dequant)
+variant_key: triton_nvfp4_quant_dequant
+focus:
+  target: "`_nvfp4_quant_dequant_kernel` (plus its launcher `_triton_nvfp4_quant_dequant`\
+    \ and the `_round_to_fp4` helper) in vllm/model_executor/layers/quantization/utils/nvfp4_emulation_utils.py\
+    \ \u2014 a single fused Triton kernel that, for a 2D activation tensor [m, k],\
+    \ computes per-16-element-group amax, derives the fp8-e4m3 block scale from the\
+    \ global scale, quantizes to E2M1 by threshold rounding, and immediately dequantizes\
+    \ back to the input dtype, over a 2D (rows x tiles of TILE_BLOCKS groups) grid."
+  source_baseline: "The pre-PR eager-PyTorch body of `ref_nvfp4_quant_dequant` in\
+    \ the same file, which is still present below the new `if current_platform.is_cuda_alike():\
+    \ return _triton_nvfp4_quant_dequant(...)` early-return. That baseline calls `ref_nvfp4_quant`\
+    \ (reshape to [m, k/block, block], amax, `.to(torch.float8_e4m3fn)`, clamp, then\
+    \ `cast_to_fp4`) and then rescales/reshapes \u2014 a chain of many small ops each\
+    \ doing an HBM round trip. This is a high-level PyTorch reference, not an existing\
+    \ hand-written kernel."
+  exclusions:
+  - "`_dequantize_nvfp4_kernel` / `_triton_dequantize_nvfp4` / `_e2m1_inline` \u2014\
+    \ the weight-dequantization kernel, a separate variant."
+  - "The return-signature change of `ref_nvfp4_quant_dequant` from `tuple[Tensor,\
+    \ None]` to `Tensor` and its call-site fixups in vllm/model_executor/layers/fused_moe/utils.py\
+    \ (`moe_kernel_quantize_input`) and `run_nvfp4_emulations` \u2014 plumbing."
+  - "Moving `kE2M1ToFloat_handle.val` to the device in `convert_to_nvfp4_moe_kernel_format`\
+    \ (vllm/model_executor/layers/fused_moe/oracle/nvfp4.py) \u2014 a CUDA-graph-capture\
+    \ correctness fix."
+  - "tests/kernels/quantization/test_nvfp4_emulation.py \u2014 tests/benchmark harness,\
+    \ not an optimization."
+architecture: sm90+
+task_format: 1

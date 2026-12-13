@@ -1,0 +1,51 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/6818
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[https://nvbugs/5392414] [fix] Add customized default routing method'
+description: Custom warp-level CUDA kernel that computes MoE top-K expert selection
+  with optional softmax-before-topk, supporting float/half/bf16 inputs and using a
+  packed value-index reduction via cooperative groups
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#6818 (custom_moe_routing_softmax_before_topk)
+variant_key: custom_moe_routing_softmax_before_topk
+focus:
+  target: '`customMoeRoutingKernel<InputT, OutputT, IdxT, MaxNumExperts, MaxNumTopExperts,
+    DoSoftmaxBeforeTopK=true>` in cpp/tensorrt_llm/kernels/customMoeRoutingKernels.cu,
+    launched by `invokeRenormMoeRouting<..., true>` and exposed as the `trtllm::default_moe_routing_op`
+    Torch op (cpp/tensorrt_llm/thop/customMoeRoutingOp.cpp). One warp per token loads
+    all router logits into registers, runs a full warp softmax over the experts (`calcSoftmax(warp,
+    DataType (&scores)[VecSize])`), then a warp-level packed value+index top-K reduction
+    (`reduce_topk::reduceTopK` in the new cpp/tensorrt_llm/kernels/moeTopKFuncs.cuh)
+    to emit topk_values/topk_indices in one fused kernel.'
+  source_baseline: "The pre-PR PyTorch implementation of `DefaultMoeRoutingMethod.apply`\
+    \ in tensorrt_llm/_torch/modules/fused_moe/routing.py, which this op replaces:\
+    \ `torch.topk(torch.nn.functional.softmax(router_logits.float(), dim=-1), k=top_k,\
+    \ dim=-1)` followed by `topk_indices.to(torch.int32)`. That exact code is preserved\
+    \ by the PR as `apply_pytorch` (reachable via the new `force_enable_pytorch_op`\
+    \ flag, or when num_experts > 128 or top_k > 8), so it is the in-repo reference\
+    \ the new kernel is checked against and the genuine BEFORE \u2014 a multi-kernel\
+    \ softmax + torch.topk + dtype cast, not a hand-written fused kernel."
+  exclusions:
+  - "`moe_topk_kernel` / `moe_reduce_topk` in cpp/tensorrt_llm/kernels/topkLastDim.cu\
+    \ \u2014 the sibling TRT-backend `invokeTopkLastDim` fast path, a separate variant\
+    \ with a different (radix top-K) baseline."
+  - 'The `DoSoftmaxBeforeTopK=false` instantiation (`renorm_moe_routing_op`): a rename/re-templating
+    of the pre-existing `renormMoeRoutingKernel`, behaviorally unchanged, so not a
+    new optimization.'
+  - 'The file rename plumbing: renormMoeRoutingKernels.{cu,h} -> customMoeRoutingKernels.{cu,h},
+    renormMoeRoutingOp.cpp -> customMoeRoutingOp.cpp, and the cpp/tensorrt_llm/thop/CMakeLists.txt
+    source-list edit.'
+  - 'Extraction of the pre-existing `reduce_topk` helpers (TopKRedType, Sort<N>, reduceTopK)
+    out of renormMoeRoutingKernels.cu into the shared header moeTopKFuncs.cuh, plus
+    its `int` type support and moveBits/maxIdx -> kMoveBits/kMaxIdx renames: code
+    motion, not a speedup.'
+  - 'The `torch.library.register_fake("trtllm::default_moe_routing_op")` meta stub
+    in tensorrt_llm/_torch/custom_ops/cpp_custom_ops.py and the `force_enable_pytorch_op`
+    constructor flag: registration/plumbing.'
+  - 'The include and unused-variable cleanups in trtllmGenKernels/blockScaleMoe/RoutingKernel.cuh,
+    RoutingLlama4.cu and RoutingRenormalize.cu: refactor fallout with no perf effect.'
+  - 'Micro-variations that are workloads, not variants: the MaxNumExperts 32/64/96/128
+    x MaxNumTopExperts 1/2/4/8 template CASE table and the float/half/__nv_bfloat16
+    instantiations.'
+architecture: sm80+
+task_format: 1

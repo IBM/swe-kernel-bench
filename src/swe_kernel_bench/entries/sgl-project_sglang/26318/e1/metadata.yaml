@@ -1,0 +1,44 @@
+pr_url: https://github.com/sgl-project/sglang/pull/26318
+repo: sgl-project/sglang
+pr_title: '[diffusion][jit_kernel] perf: varlen FA fast path for USPAttention masked
+  branch'
+description: 'Two fused Triton kernels: (1) fused_pack_qkv gathers Q/K/V at valid
+  token indices into packed [total_valid, H, D] layout; (2) fused_scatter_to_padded
+  scatters varlen FA output back to dense [B, S, H, D] with zero padding. Used to
+  feed flash_attn_varlen_func in the USPAttention masked branch.'
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#26318 (fused_scatter_to_padded)
+variant_key: fused_scatter_to_padded
+focus:
+  target: "`_fused_scatter_to_padded_kernel` and its wrapper `fused_scatter_to_padded`\
+    \ in python/sglang/jit_kernel/diffusion/triton/varlen_pack_pad.py \u2014 a single\
+    \ Triton launch that scatters packed varlen attention output `[total_valid, H,\
+    \ D]` back to dense `[B, S, H, D]`. One program per padded row reads `inv_indices[pad_row]`\
+    \ (pack index, or `-1` for a masked row) and either copies the packed row or writes\
+    \ zeros, fusing the allocation-zeroing and the scatter into one pass over the\
+    \ padded output."
+  source_baseline: The PyTorch `torch.zeros(...)` + `index_copy_(0, indices, out_unpad)`
+    pair this replaces, spelled out as `_ref_scatter` in python/sglang/jit_kernel/tests/diffusion/test_varlen_pack_pad.py
+    (2 of the 5 host launches per attention call in the vllm-omni `_pad_input` idiom
+    the PR cites). Baseline is high-level PyTorch, not an existing hand-written kernel;
+    the test asserts bit-exactness plus that masked rows are exactly zero. Note the
+    kernel is driven by `inv_indices` (a `[B*S]` scatter-index table) while the baseline
+    is driven by `indices`, so the two need equivalent metadata built via `build_inv_indices`.
+  exclusions:
+  - "`_fused_pack_qkv_kernel` / `fused_pack_qkv` in the same file \u2014 the forward\
+    \ Q/K/V gather, a separate variant."
+  - "`build_inv_indices` in varlen_pack_pad.py \u2014 a once-per-request PyTorch index-table\
+    \ helper, not a kernel; treat it as metadata setup outside the timed region."
+  - "`build_varlen_mask_meta` in multimodal_gen/runtime/layers/attention/layer.py\
+    \ \u2014 per-request cu_seqlens/indices precompute (plumbing)."
+  - "The varlen dispatch branch in `USPAttention.forward` (layer.py), including the\
+    \ `flash_attn_varlen_func` call, the `SGLANG_VARLEN_FA` env toggle, the dtype/shape\
+    \ gate and the all-False-mask fallback \u2014 routing around the kernels, and\
+    \ the FA kernel itself is not authored here."
+  - The `attn_mask_meta` plumbing in multimodal_gen/runtime/models/dits/qwen_image.py
+    and the re-export in attention/__init__.py.
+  - "tests/diffusion/test_varlen_pack_pad.py and test_varlen_uspattn_equivalence.py\
+    \ \u2014 correctness tests and CI registration."
+architecture: sm80+
+task_format: 1

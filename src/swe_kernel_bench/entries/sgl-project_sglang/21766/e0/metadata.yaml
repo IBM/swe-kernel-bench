@@ -1,0 +1,55 @@
+pr_url: https://github.com/sgl-project/sglang/pull/21766
+repo: sgl-project/sglang
+pr_title: '[Feature] JIT activation and update skills (by codex)'
+description: A fused act_and_mul CUDA kernel that reads gate/up halves of the last
+  dimension, applies silu/gelu/gelu_tanh to the gate, multiplies with up, and writes
+  the result using vectorized loads/stores with optional PDL.
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#21766
+variant_key: act_and_mul
+focus:
+  target: "`act_and_mul_kernel<T, kAct, kUsePDL>` and its launcher `ActivationKernel::run_activation`\
+    \ in python/sglang/jit_kernel/csrc/elementwise/activation.cuh \u2014 a fused gated-activation\
+    \ kernel computing `out[t, i] = act(input[t, i]) * input[t, i + hidden]` for a\
+    \ [num_tokens, 2*hidden] input. The optimization is the vectorized `AlignedVector<T,\
+    \ kMaxVecBytes/sizeof(T)>` load/store of the gate and up halves plus Programmatic\
+    \ Dependent Launch (`PDLWaitPrimary`/`PDLTriggerSecondary`, gated on `kUsePDL`),\
+    \ with the activation selected at compile time via the `ActivationKind` enum (kSiLU,\
+    \ kGELU, kGELUTanh). Reached from Python through `run_activation` / `silu_and_mul`\
+    \ / `gelu_and_mul` / `gelu_tanh_and_mul` in python/sglang/jit_kernel/activation.py."
+  source_baseline: "The pre-PR AOT CUDA kernel that this JIT kernel displaces: `silu_and_mul`\
+    \ / `gelu_and_mul` / `gelu_tanh_and_mul` from `sgl_kernel`, implemented in csrc/elementwise/activation.cu\
+    \ (the FlashInfer-derived `act_and_mul_kernel` via `flashinfer/activation.cuh`).\
+    \ This baseline is an already-fast hand-written CUDA kernel, NOT a PyTorch strawman\
+    \ \u2014 every call site changed in this PR (e.g. python/sglang/srt/layers/activation.py,\
+    \ moe_runner/triton.py, moe_runner/deep_gemm.py) simply swaps `from sgl_kernel\
+    \ import silu_and_mul` for `from sglang.jit_kernel.activation import silu_and_mul`.\
+    \ The PR's own benchmark python/sglang/jit_kernel/benchmark/bench_activation.py\
+    \ compares three providers: `aot` (sgl_kernel, the true baseline), `jit` (this\
+    \ kernel), and `torch` (a `torch.compile` split+`F.silu`/`F.gelu` reference);\
+    \ the AOT path is the primary before, with the torch.compile path as a secondary\
+    \ low bar."
+  exclusions:
+  - "The silu vs gelu vs gelu_tanh `ActivationKind` specializations \u2014 compile-time\
+    \ math variations of the same kernel, i.e. workloads, not separate variants."
+  - "Import-swap plumbing in python/sglang/srt/layers/activation.py, multimodal_gen/runtime/layers/activation.py,\
+    \ moe/cutlass_moe.py, moe/cutlass_w4a8_moe.py, fused_moe_triton/fused_moe.py,\
+    \ fused_moe_triton/fused_marlin_moe.py, fused_moe_triton/triton_kernels_moe.py,\
+    \ moe_runner/deep_gemm.py, moe_runner/triton.py, quantization/gguf.py, lora/lora_moe_runners.py\
+    \ \u2014 call-site rewiring that adds no new compute."
+  - "The `_is_cuda`/`_is_hip` branch restructuring and de-indentation of the aiter/vllm\
+    \ `moe_sum` imports in moe/moe_runner/triton.py \u2014 a pure refactor."
+  - "`GeluAndMul.forward_cuda` in multimodal_gen/runtime/layers/activation.py, which\
+    \ previously delegated to `forward_native` \u2014 an integration/wiring change\
+    \ that routes to the kernel above rather than a distinct kernel."
+  - "python/sglang/jit_kernel/tests/test_activation.py and its `_reference` helper\
+    \ \u2014 correctness test scaffolding."
+  - "python/sglang/jit_kernel/benchmark/bench_activation.py \u2014 the benchmark harness\
+    \ itself (use it to identify the baseline, do not benchmark it as a variant)."
+  - "The JIT module loader `_jit_activation_module` / `load_jit` / `register_custom_op`\
+    \ glue in python/sglang/jit_kernel/activation.py \u2014 build and dispatch plumbing\
+    \ for the single kernel."
+  - ".claude/skills/add-jit-kernel/SKILL.md \u2014 documentation only."
+architecture: sm90+
+task_format: 1

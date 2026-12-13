@@ -1,0 +1,41 @@
+pr_url: https://github.com/sgl-project/sglang/pull/20976
+repo: sgl-project/sglang
+pr_title: Replace _resolve_future_token_ids with JIT kernel + platform dispatch
+description: A CUDA kernel that iterates over input_ids in parallel and, for each
+  negative value, replaces it in-place with future_map[-value]; templated on int32/int64.
+source_type: pytorch
+target_type: cuda
+name: sgl-project/sglang#20976
+variant_key: resolve_future_token_ids
+focus:
+  target: "`resolve_future_token_ids_kernel<T>` (and its `ResolveFutureTokenIds<T>::run`\
+    \ launcher) in python/sglang/jit_kernel/csrc/elementwise/resolve_future_token_ids.cuh\
+    \ \u2014 a single-pass elementwise CUDA kernel that resolves future token IDs\
+    \ in-place: for each element of `input_ids` that is negative, replaces it with\
+    \ `future_map[-value]`, leaving non-negative values unchanged. Exposed to Python\
+    \ via `resolve_future_token_ids_cuda` in python/sglang/jit_kernel/resolve_future_token_ids.py."
+  source_baseline: "The pre-PR PyTorch implementation `_resolve_future_token_ids`\
+    \ in python/sglang/srt/managers/overlap_utils.py, i.e. `input_ids[:] = torch.where(input_ids\
+    \ < 0, future_token_ids_map[torch.clamp(-input_ids, min=0)], input_ids)`. In the\
+    \ PR this same body survives (renamed `_resolve_future_token_ids_native`) and\
+    \ is mirrored as `_reference_resolve` in python/sglang/jit_kernel/tests/test_resolve_future_token_ids.py\
+    \ and `_torch_resolve` in python/sglang/jit_kernel/benchmark/bench_resolve_future_token_ids.py.\
+    \ The baseline is this multi-kernel eager-PyTorch gather+where sequence (optionally\
+    \ wrapped in `torch.compile(dynamic=True)`, which the PR's own benchmark uses\
+    \ as a second reference line) \u2014 not a pre-existing hand-written CUDA kernel;\
+    \ there was none before this PR."
+  exclusions:
+  - "Platform dispatch plumbing in overlap_utils.py (`is_cuda`/`is_hip` branching\
+    \ that selects the CUDA kernel, `torch.compile` on HIP, or plain torch elsewhere)\
+    \ \u2014 routing, not a distinct kernel."
+  - "The JIT loading/caching wrapper `_jit_resolve_future_token_ids_module` with `@cache_once`/`load_jit`/`make_cpp_args`\
+    \ in resolve_future_token_ids.py \u2014 build plumbing for the one kernel."
+  - "The int32 vs int64 template instantiations of `resolve_future_token_ids_kernel`\
+    \ \u2014 dtype micro-variations of the same kernel, i.e. workloads rather than\
+    \ variants."
+  - Unit tests in python/sglang/jit_kernel/tests/test_resolve_future_token_ids.py.
+  - The benchmark script python/sglang/jit_kernel/benchmark/bench_resolve_future_token_ids.py.
+  - "The in-kernel `if (key < 0) key = 0;` overflow clamp \u2014 a correctness guard\
+    \ mirroring `torch.clamp`, not a separate optimization."
+architecture: sm70+
+task_format: 1

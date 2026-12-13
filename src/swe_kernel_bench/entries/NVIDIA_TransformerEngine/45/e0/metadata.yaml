@@ -1,0 +1,41 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/45
+repo: NVIDIA/TransformerEngine
+pr_title: Add RMSNorm
+description: Tuned and general CUDA kernels for RMSNorm forward (computing rsigma
+  and y = x * rsigma * gamma) and backward (computing dx and dgamma), supporting FP32/BF16/FP16/FP8
+  with hidden sizes 128/512/768/1024/2048/4096/8192.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TransformerEngine#45 (rmsnorm_fwd)
+variant_key: rmsnorm_fwd
+focus:
+  target: 'The RMSNorm forward CUDA path added by this PR: `rmsnorm_fwd_tuned_kernel`
+    and `rmsnorm_fwd_general_kernel` in transformer_engine/common/rmsnorm/rmsnorm_fwd_kernels.cuh,
+    instantiated by `launch_tuned_`/`launch_general_` in transformer_engine/common/rmsnorm/rmsnorm_fwd_cuda_kernel.cu
+    and dispatched through `rmsnorm_fwd` / `get_fwd_launcher` in transformer_engine/common/rmsnorm/rmsnorm_api.cpp.
+    Computes y = x * rsqrt(mean(x^2) + eps) * gamma plus the per-row rsigma, with
+    optional FP8 output (amax/scale/scale_inv).'
+  source_baseline: 'RMSNorm forward did not exist in the repo before this PR, so the
+    BEFORE is a high-level reference implementation of the same math, not an existing
+    fast kernel. Use the PR''s own CPU reference in tests/cpp/operator/test_rmsnorm.cu
+    (`compute_ref_stats` + `compute_ref_output`, which compute rsigma = 1/sqrt(sum(x^2)/H
+    + eps) and y = x*rsigma*gamma) or the equivalent PyTorch expression x * torch.rsqrt(x.pow(2).mean(-1,
+    keepdim=True) + eps) * gamma. Do NOT use the existing LayerNorm forward kernel
+    as the baseline: RMSNorm is a different op (no mean subtraction, no beta) and
+    LayerNorm is already a fast fused kernel.'
+  exclusions:
+  - "The RMSNorm backward path \u2014 sibling variant (`rmsnorm_bwd_tuned_kernel`/`rmsnorm_bwd_general_kernel`\
+    \ and their finalize kernels)."
+  - 'The tuned-vs-general split inside the forward path: `get_fwd_launcher` picks
+    one automatically by hidden size and batch_size % 4, so they are workloads of
+    one kernel, not separate variants.'
+  - "Moving REGISTER_FWD_*/REGISTER_BWD_* macros out of transformer_engine/common/utils.cuh\
+    \ into ln_fwd_cuda_kernel.cu and ln_bwd_semi_cuda_kernel.cu \u2014 a pure code-motion\
+    \ refactor with no LayerNorm behavior change."
+  - 'Plumbing and registration: transformer_engine/common/include/transformer_engine/rmsnorm.h,
+    rmsnorm.h registries/registrars, rmsnorm_kernel_traits.h, and the CMakeLists.txt
+    entries.'
+  - "tests/cpp/operator/test_rmsnorm.cu and its CMakeLists.txt entry \u2014 tests,\
+    \ only useful as the correctness reference."
+architecture: sm90+
+task_format: 1

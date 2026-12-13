@@ -1,0 +1,51 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/4955
+repo: NVIDIA/TensorRT-LLM
+pr_title: Add customized renormalized moe routing kernel for moe cutlass backend
+description: Fused CUDA kernel that performs top-K selection over expert logits per
+  token using warp-level reduction (cooperative_groups + packed value-index compare),
+  then softmax-normalizes the top-K scores, producing topk values and expert indices;
+  templated on max_num_experts (32/64/96/128) and max_top_k (1/2/4/8)
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#4955
+variant_key: renorm_moe_routing
+focus:
+  target: "`renormMoeRoutingKernel` in cpp/tensorrt_llm/kernels/renormMoeRoutingKernels.cu\
+    \ (new file) \u2014 a fused MoE renormalize-routing kernel that, for each token,\
+    \ assigns one warp to load all `numExperts` router logits into registers, performs\
+    \ a warp-level top-K via `reduce_topk::reduceTopK` (packed value+index comparison\
+    \ in `TopKRedType`, `Sort<N>` sorting network, `redux.sync.max.u32`/`cg::reduce`),\
+    \ then applies `calcSoftmax` over the top-K scores and writes `topkValues`/`topkIndices`.\
+    \ Includes its launcher `invokeRenormMoeRouting` and the torch op `renorm_moe_routing_op`\
+    \ in cpp/tensorrt_llm/thop/renormMoeRoutingOp.cpp as the entry point."
+  source_baseline: 'The pre-PR PyTorch implementation of `RenormalizeMoeRoutingMethod.apply`
+    in tensorrt_llm/_torch/modules/fused_moe/routing.py: `torch.topk(router_logits,
+    k=top_k, dim=-1)` followed by `torch.nn.functional.softmax(topk_values.float(),
+    dim=-1)` and an int32 cast of the indices. The PR keeps exactly this code, renamed
+    to `apply_pytorch` and reachable via `force_enable_pytorch_op=True`, and `tests/unittest/_torch/modules/test_moe_routing.py::test_customized_renormalize_moe_routing`
+    checks the new kernel against it. So the baseline is a genuine multi-op PyTorch/ATen
+    path (topk + softmax launches), NOT a pre-existing hand-written CUDA kernel.'
+  exclusions:
+  - "The `RoutingMethodType.Qwen3` -> `RoutingMethodType.RenormalizeNaive` enum rename\
+    \ in trtllmGenKernels/blockScaleMoe/runner.h, runner.cu, and routing.py \u2014\
+    \ a pure rename with no kernel or algorithm change."
+  - "The new `RenormalizeNaiveMoeRoutingMethod` class (renamed `Qwen3MoeRoutingMethod`)\
+    \ in routing.py \u2014 it just delegates to `apply_pytorch`; no new kernel and\
+    \ no speedup."
+  - "The `routing_reference_qwen3` -> `routing_reference_renormalize_naive` rename\
+    \ in tests/unittest/_torch/thop/test_moe.py \u2014 test-only rename."
+  - 'Plumbing: adding renormMoeRoutingOp.cpp to cpp/tensorrt_llm/thop/CMakeLists.txt,
+    the TORCH_LIBRARY registration, and the export-list edits in fused_moe/__init__.py
+    and modeling_qwen3_moe.py.'
+  - "The `nextPowerOfTwo` helper and the `CASE(MAX_NUM_EXPERTS)` / `maxNumTopExperts`\
+    \ template-dispatch switch in invokeRenormMoeRouting \u2014 launcher config for\
+    \ the one kernel, and the MaxNumExperts/MaxNumTopExperts instantiations (32/64/96/128\
+    \ x 1/2/4/8) plus the float/half/bfloat16 dtype instantiations are workloads of\
+    \ the same kernel, not separate variants."
+  - "The device-side helpers `reduce_topk::reduceTopK`, `TopKRedType`, `Sort<N>`,\
+    \ and `calcSoftmax` \u2014 these are inlined components of the single kernel,\
+    \ not independently launchable kernels."
+  - The new unit test `test_customized_renormalize_moe_routing` and the `gen_unique_logits`
+    helper in tests/unittest/_torch/modules/test_moe_routing.py.
+architecture: sm80+
+task_format: 1

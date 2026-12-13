@@ -1,0 +1,58 @@
+pr_url: https://github.com/pytorch/ao/pull/2668
+repo: pytorch/ao
+pr_title: '[moe training] use smaller block sizes for per group scaling kernels to
+  improve perf'
+description: Same jagged per-group fp8 amax/scale computation and float8 cast, but
+  reparameterized into BLOCK_SIZE (parallel dim) in {1,16,32,64} and BLOCK_SIZE_ITER
+  (reduction dim) in {32,64,128,256} with autotuning over num_warps and num_stages,
+  keyed on the non-token dimension to avoid recompiles; strided (non-contiguous) inputs
+  are handled directly via strides and the column-major output is produced with as_strided,
+  eliminating extra transpose-copy kernels and increasing grid size / SM occupancy.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: pytorch/ao#2668 (fp8_row_major_jagged_rowwise_scales)
+variant_key: fp8_row_major_jagged_rowwise_scales
+focus:
+  target: '`_triton_fp8_row_major_jagged_rowwise_scales` (Triton JIT kernel) and its
+    `triton_op` wrapper `triton_fp8_row_major_jagged_rowwise_scales` in torchao/prototype/moe_training/kernels/jagged_float8_scales.py,
+    as retuned by this PR: the autotune grid is re-parameterized from (BLOCK_SIZE_ROWS,
+    BLOCK_SIZE_COLS) in {128, 256}^2 to (BLOCK_SIZE in {1,16,32,64}, BLOCK_SIZE_ITER
+    in {32,64,128,256}) with num_warps in {1,4} and num_stages in {2,3}, the autotune
+    key changes from `num_elements` to `M`, and the kernel drops its `hp_tensor.is_contiguous()`
+    requirement so it can consume a non-contiguous transposed `grad_output.transpose(-2,-1)`
+    directly (output_buffer becomes an explicit `torch.empty((m, k))`). Computes per-group
+    (jagged) rowwise amax/scale and fp8 conversion for the row-major left operand
+    of `grad_B = grad_output_t @ input`.'
+  source_baseline: "The pre-PR version of the SAME Triton kernel at merge-base b2ea221\
+    \ \u2014 i.e. the baseline is an already hand-written, already-fast Triton kernel,\
+    \ NOT a PyTorch strawman. The BEFORE is `_triton_fp8_row_major_jagged_rowwise_scales`\
+    \ with `block_sizes = [128, 256]`, `kernel_configs_2D` built from BLOCK_SIZE_ROWS\
+    \ x BLOCK_SIZE_COLS with default num_warps/num_stages, `@triton.autotune(key=['num_elements'])`,\
+    \ the `assert hp_tensor.is_contiguous()` precondition, and the caller in scaled_grouped_mm.py\
+    \ materializing `grad_output.transpose(-2,-1).contiguous()` first. The grid is\
+    \ `cdiv(m, BLOCK_SIZE_ROWS) x n_groups`, which under-parallelizes (NCU 'grid too\
+    \ small'); the PR's smaller BLOCK_SIZE raises grid occupancy. `_to_2d_jagged_float8_tensor_rowwise`\
+    \ in torchao/prototype/moe_training/utils.py is the in-repo PyTorch correctness\
+    \ reference (used by test_row_major_with_jagged_rowwise_scales and as the `run_torch`\
+    \ arm of benchmark_kernels.py) and may be used to check numerics, but it is not\
+    \ the speed baseline."
+  exclusions:
+  - "`_triton_fp8_col_major_jagged_colwise_scales` / `triton_fp8_col_major_jagged_colwise_scales`\
+    \ \u2014 the colwise sibling kernel, a separate variant."
+  - The `.as_strided(hp_tensor.size(), (1, k))` column-major output-buffer change,
+    which belongs only to the colwise kernel.
+  - "Benchmark-harness rework in torchao/prototype/moe_training/benchmarks/benchmark_kernels.py\
+    \ (replacing `time.perf_counter_ns` with `triton.testing.do_bench` via `benchmark_cuda_function_in_microseconds`)\
+    \ \u2014 measurement plumbing, not an optimization."
+  - "Caller plumbing in scaled_grouped_mm.py `backward` that deletes the `grad_output_t_row_major`/`A_col_major`\
+    \ `.contiguous()` materializations \u2014 an enabling change; do not benchmark\
+    \ the surrounding grouped-GEMM backward."
+  - "Removal of the `_is_column_major` import and the `is_contiguous`/`_is_column_major`\
+    \ asserts \u2014 precondition relaxation, not a kernel optimization."
+  - Tests in test/prototype/moe_training/test_kernels.py and the reference impls in
+    utils.py (`_to_2d_jagged_float8_tensor_rowwise`/`_colwise`) as optimization targets.
+  - "Individual autotune tile-size/num_warps/num_stages entries \u2014 workloads/configs\
+    \ of one kernel, not separate variants."
+architecture: sm90+
+task_format: 1

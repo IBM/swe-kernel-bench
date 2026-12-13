@@ -1,0 +1,35 @@
+pr_url: https://github.com/vllm-project/vllm/pull/42527
+repo: vllm-project/vllm
+pr_title: '[Kernel] Pack topk id/weights triton kernel'
+description: A Triton kernel that fuses the pack operation, loading topk_ids and topk_weights,
+  casting weights to bf16, bitcasting to int16, and combining with shifted expert
+  IDs into an int32 output, with optional PDL/GDC launch hints on SM90+.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#42527
+variant_key: pack_topk_ids_weights
+focus:
+  target: "`_pack_topk_ids_weights_kernel` (Triton) and its wrapper `trtllm_moe_pack_topk_ids_weights`\
+    \ in vllm/model_executor/layers/fused_moe/utils.py \u2014 packs MoE routing results\
+    \ into one int32 tensor per (token, topk) slot as `(expert_id << 16) | bitcast<int16>(bfloat16(weight))`."
+  source_baseline: 'The pre-PR body of the same function `trtllm_moe_pack_topk_ids_weights`
+    in vllm/model_executor/layers/fused_moe/utils.py: a `@torch.compile(dynamic=True,
+    backend=current_platform.simple_compile_backend)`-decorated PyTorch expression
+    `(topk_ids.to(torch.int32) << 16) | topk_weights.to(torch.bfloat16).view(torch.int16)`.
+    This is a high-level torch.compile''d elementwise path (several ops: cast, shift,
+    cast, bitcast-view, or), not a pre-existing hand-written kernel, so the eager/compiled
+    PyTorch expression is the legitimate BEFORE.'
+  exclusions:
+  - "The `\"enable_pdl\": True` kwarg added to the TRT-LLM kernel args dict in vllm/model_executor/layers/fused_moe/experts/trtllm_mxfp4_moe.py\
+    \ \u2014 caller-side plumbing enabling programmatic dependent launch for the downstream\
+    \ FlashInfer/TRT-LLM MoE op; not an independently benchmarkable kernel."
+  - "The `USE_GDC` / `launch_pdl` GDC (`gdc_launch_dependents`/`gdc_wait`) code path\
+    \ inside the same kernel \u2014 a launch-overlap micro-variation of this one kernel,\
+    \ gated on device capability 90, not a separate variant."
+  - "The `block_size: int = 1024` / `BLOCK_SIZE` launch parameter and `triton.cdiv`\
+    \ grid computation \u2014 launcher config for this kernel, a workload knob rather\
+    \ than a variant."
+  - "The reshape/flatten/contiguity assertions and `torch.empty` output allocation\
+    \ in the wrapper \u2014 plumbing around the single kernel."
+architecture: sm80+
+task_format: 1

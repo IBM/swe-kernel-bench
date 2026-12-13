@@ -1,0 +1,41 @@
+pr_url: https://github.com/sgl-project/sglang/pull/4639
+repo: sgl-project/sglang
+pr_title: Speed up per token and per tensor quant by 15%
+description: Same quantization kernels with VEC_SIZE fixed at 16 elements (128-bit
+  aligned) and the FP8 output array written back with a single uint4 cast store, plus
+  a fixed AMD/ROCm conversion path and updated hidden_dim %16 check.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#4639 (per_token_quant_fp8)
+variant_key: per_token_quant_fp8
+focus:
+  target: '`per_token_quant_fp8_kernel` in sgl-kernel/csrc/gemm/per_token_quant_fp8.cu
+    (launched by `sgl_per_token_quant_fp8` in the same file, exposed as `sgl_kernel.sgl_per_token_quant_fp8`).
+    The PR raises the vector width to a fixed `VEC_SIZE = 16` elements (128-bit fp8
+    store granularity) instead of `16 / sizeof(T)`, and replaces the per-element `#pragma
+    unroll` store loop into `token_output` with one `*(uint4*)(token_output + i *
+    VEC_SIZE) = *(uint4*)output_arr;` 128-bit vectorized store.'
+  source_baseline: "The pre-PR version of this same hand-written CUDA kernel `per_token_quant_fp8_kernel`\
+    \ in sgl-kernel/csrc/gemm/per_token_quant_fp8.cu, which used `constexpr uint32_t\
+    \ vec_size = 16 / sizeof(T)` (8 elements for fp16/bf16) and wrote the fp8 results\
+    \ back with a scalar loop `for (j...) token_output[i * vec_size + j] = output_arr[j];`.\
+    \ The baseline is that already-fast vectorized kernel, NOT a PyTorch/vLLM strawman\
+    \ \u2014 the PR is a ~15% store-path speedup over it. A PyTorch reference (abs-max\
+    \ per row, scale = amax/448, cast to float8_e4m3fn) or `vllm_per_token_quant_fp8`\
+    \ from sgl-kernel/tests/test_per_token_quant_fp8.py may be used only as a correctness\
+    \ check, never as the performance baseline."
+  exclusions:
+  - "`per_tensor_quant_fp8_kernel` in sgl-kernel/csrc/gemm/per_tensor_quant_fp8.cu\
+    \ \u2014 a separate variant."
+  - "`per_tensor_absmax_kernel` in per_tensor_quant_fp8.cu \u2014 unchanged by the\
+    \ PR."
+  - "The ROCm/AMD fix renaming the undefined `value` to `val` in the `__hip_cvt_float_to_fp8`\
+    \ calls \u2014 a compile/correctness fix, not an optimization."
+  - "The `TORCH_CHECK` divisibility change from `hidden_dim % 8` to `hidden_dim %\
+    \ 16` in `sgl_per_token_quant_fp8` \u2014 an input constraint, not a speedup."
+  - "Pure renames of local variables (`block_max` -> `scale`, `scale_val` -> `scale_inv`)\
+    \ \u2014 cosmetic."
+  - Test and benchmark files sgl-kernel/tests/test_per_token_quant_fp8.py and sgl-kernel/benchmark/bench_per_token_quant_fp8.py.
+architecture: sm70+
+task_format: 1

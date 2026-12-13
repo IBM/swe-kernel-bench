@@ -1,0 +1,38 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/384
+repo: linkedin/Liger-Kernel
+pr_title: Support Qwen2-VL's multimodal RoPE implementation
+description: A Triton kernel that fuses Qwen2-VL's multimodal RoPE forward/backward,
+  applying per-section (temporal/height/width) cos/sin rotations to q and k in a single
+  pass with one program instance per (batch, seq) token.
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#384
+variant_key: qwen2vl_mrope
+focus:
+  target: "`_triton_qwen2vl_mrope` Triton kernel and its `qwen2vl_mrope_forward` /\
+    \ `qwen2vl_mrope_backward` launchers in src/liger_kernel/ops/qwen2vl_mrope.py,\
+    \ wrapped by `LigerQwen2VLMRopeFunction` \u2014 applies Qwen2-VL multimodal RoPE\
+    \ (M-RoPE) in-place to q and k, fusing the per-section (temporal/height/width)\
+    \ cos/sin gather with the rotate-half multiply."
+  source_baseline: The HuggingFace PyTorch reference `apply_multimodal_rotary_pos_emb`
+    in transformers.models.qwen2_vl.modeling_qwen2_vl (the `huggingface` provider
+    in benchmark/scripts/benchmark_qwen2vl_mrope.py and the reference in test/transformers/test_qwen2vl_mrope.py),
+    which splits cos/sin with `torch.cat([m[i % 3] for i, m in enumerate(cos.split(mrope_section,
+    dim=-1))])` and then does q*cos + rotate_half(q)*sin. Before this PR Liger had
+    no Qwen2-VL M-RoPE path at all (a TODO in `apply_liger_kernel_to_qwen2_vl`), so
+    the baseline is this eager PyTorch op, not an existing kernel.
+  exclusions:
+  - "`liger_multimodal_rotary_pos_emb` wrapper in src/liger_kernel/transformers/qwen2vl_mrope.py\
+    \ and the `liger_qwen2vl_mrope` alias in src/liger_kernel/transformers/functional.py\
+    \ \u2014 thin plumbing around the one kernel."
+  - "The `rope=True` flag and monkey-patch of `modeling_qwen2_vl.apply_multimodal_rotary_pos_emb`\
+    \ in src/liger_kernel/transformers/monkey_patch.py \u2014 model integration, not\
+    \ a separate optimization."
+  - 'The backward pass is not a separate variant: it reuses the same `_triton_qwen2vl_mrope`
+    kernel with `BACKWARD_PASS=True` (only sign swaps).'
+  - "benchmark/scripts/benchmark_qwen2vl_mrope.py \u2014 benchmark harness/workload\
+    \ configs (hidden-size and seq-len sweeps), not distinct kernels."
+  - "test/transformers/test_qwen2vl_mrope.py and the `rope: True` kwarg edits in test/convergence/test_mini_models*.py\
+    \ \u2014 tests only."
+architecture: sm80+
+task_format: 1

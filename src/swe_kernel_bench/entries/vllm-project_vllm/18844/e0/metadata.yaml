@@ -1,0 +1,49 @@
+pr_url: https://github.com/vllm-project/vllm/pull/18844
+repo: vllm-project/vllm
+pr_title: '[Perf] Tune `scaled_fp8_quant` by increasing vectorization'
+description: 'Refactored kernels using generic vec_n_t/q8_n_t containers with 16-element
+  vectorized loads and stores, 256-thread blocks with cub::BlockReduce<float,256>,
+  full #pragma unroll loops, and single-precision fmaxf/fminf/fabsf intrinsics, preserving
+  the same quantization semantics.'
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#18844
+variant_key: scaled_fp8_quant_vec16
+focus:
+  target: 'The tuned `scaled_fp8_quant` CUDA path: the 16-wide vectorized device helpers
+    `scaled_fp8_conversion_vec` and `thread_max_vec` in csrc/quantization/fp8/common.cuh
+    (now built on the generic `vec_n_t`/`q8_n_t` containers in csrc/quantization/vectorization.cuh),
+    together with the kernels and launchers that use them in csrc/quantization/fp8/common.cu
+    -- `scaled_fp8_quant_kernel`, `dynamic_per_token_scaled_fp8_quant_kernel`, `segmented_max_reduction`,
+    and the `static_scaled_fp8_quant` / `dynamic_scaled_fp8_quant` / `dynamic_per_token_scaled_fp8_quant`
+    entry points. The optimization is: raise vectorization width from 4 to 16 elements
+    per thread, drop the launch block size from 1024 to 256 (with the matching `cub::BlockReduce<float,
+    256>` and 256-entry shared `cache`), widen the per-token vectorization predicate
+    to `hidden_size % 16 == 0`, and switch to float-specific `fmaxf`/`fminf`/`fabsf`
+    math.'
+  source_baseline: 'The pre-PR version of these same hand-written CUDA kernels, not
+    a PyTorch reference: `scaled_fp8_conversion_vec` and `thread_max_vec` using the
+    4-wide `vec4_t`/`q8x4_t` structs with explicit `.x/.y/.z/.w` members and `#pragma
+    unroll 4`, `can_vectorize = hidden_size % 4 == 0`, `cub::BlockReduce<float, 1024>`,
+    `__shared__ float cache[1024]`, and `dim3 block(1024)` in all three launchers.
+    The baseline is already a fast vectorized fp8 quant kernel; the before/after is
+    vec4+block1024 versus vec16+block256, reachable from Python via `vllm._custom_ops.scaled_fp8_quant`
+    (static per-tensor, dynamic per-tensor, and dynamic per-token modes).'
+  exclusions:
+  - The `vec4_t`/`q8x4_t` refactor in csrc/quantization/vectorization.cuh is only
+    the enabling container generalization (`vec_n_t`/`q8_n_t` plus 4-wide aliases)
+    -- it has no standalone kernel to benchmark and must not be treated as its own
+    variant.
+  - 'The `.x/.y/.z/.w` -> `.val[j]` loop rewrites in `compute_rms`, `compute_dynamic_per_token_scales`,
+    and `norm_and_quant` in csrc/quantization/fused_kernels/layernorm_utils.cuh: these
+    are mechanical source adaptations to the new container and keep VEC_SIZE = 4 and
+    BlockReduce<float, 1024>, so the fused rms-norm+quant path is unchanged in behavior
+    and is not an optimization.'
+  - 'The `max`/`fabs`/`fmin` -> `fmaxf`/`fabsf`/`fminf` substitutions and the `int64_t`
+    -> `int const` local variable cleanups in the launchers: micro-cleanups inside
+    the single optimization, not separate variants.'
+  - No new op, test, or Python-level plumbing is introduced; do not build a benchmark
+    around anything other than the fp8 quant kernels themselves.
+architecture: sm90+
+task_format: 1

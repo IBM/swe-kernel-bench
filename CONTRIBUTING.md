@@ -1,8 +1,9 @@
 # Contributing
 
-We welcome focused contributions to SWE-KERNEL-BENCH. The repository is being
-prepared for its initial release; package setup and test instructions will
-accompany the initial import.
+We welcome focused contributions to SWE-KERNEL-BENCH. Follow the installation
+and CPU test instructions in [README.md](README.md) before opening a pull
+request. The Travis configuration runs the package's CPU test suite on Python 3.11;
+the Travis repository integration must be enabled and have available build credits.
 
 ## Proposing a change
 

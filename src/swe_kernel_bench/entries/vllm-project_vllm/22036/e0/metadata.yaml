@@ -1,0 +1,35 @@
+pr_url: https://github.com/vllm-project/vllm/pull/22036
+repo: vllm-project/vllm
+pr_title: '[Perf] Optimize `reshape_and_cache_flash` CUDA Kernel'
+description: The rewritten kernel uses `vectorize_with_alignment<VEC_SIZE>` with a
+  `CopyWithScaleOp` functor for vectorized (8-element for 16-bit, 4-element otherwise)
+  aligned copies; for NHD layout the whole token row is vectorized by the block, while
+  for HND layout each warp handles one head with 32-lane vectorized copies of the
+  contiguous head_size segment.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#22036
+variant_key: reshape_and_cache_flash
+focus:
+  target: "`reshape_and_cache_flash_kernel` in csrc/cache_kernels.cu \u2014 rewritten\
+    \ to use `vectorize_with_alignment<VEC_SIZE>` from csrc/quantization/vectorization_utils.cuh\
+    \ with the new `CopyWithScaleOp` functor, plus a warp-per-head path for strided\
+    \ (HND) kv-cache layouts."
+  source_baseline: "The pre-PR `reshape_and_cache_flash_kernel` in csrc/cache_kernels.cu:\
+    \ an existing hand-written CUDA kernel doing a scalar grid-stride loop `for (int\
+    \ i = threadIdx.x; i < num_heads*head_size; i += blockDim.x)` with per-element\
+    \ index math and per-element `fp8::scaled_convert`. The baseline is this CUDA\
+    \ kernel, NOT a PyTorch strawman \u2014 both sides write key/value into the paged\
+    \ kv-cache via slot_mapping."
+  exclusions:
+  - "benchmarks/kernels/benchmark_reshape_and_cache_flash.py \u2014 the new benchmark\
+    \ harness added by this PR, not an optimization."
+  - "The NHD vs HND branch inside the kernel \u2014 two layouts of the same optimization,\
+    \ treat as workload parameters rather than separate variants."
+  - "The `#include \"quantization/vectorization_utils.cuh\"` addition and kernel-signature\
+    \ comment edits \u2014 plumbing."
+  - "`reshape_and_cache_kernel` (the non-flash MHA variant) in the same file \u2014\
+    \ untouched by this PR."
+architecture: sm90+
+task_format: 1

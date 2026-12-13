@@ -1,0 +1,43 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/195
+repo: linkedin/Liger-Kernel
+pr_title: 'FEAT Adding experimental feature : Triton mm int8xint2 '
+description: Triton tiled matmul kernel that fuses on-the-fly unpacking of 2-bit packed
+  weights with int8 x int8 tl.dot, accumulating into int32, using grouped block scheduling
+  and autotuned tile configs.
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#195
+variant_key: mm_int8int2
+focus:
+  target: "`matmul_kernel` and its `matmul` launcher in src/liger_kernel/ops/experimental/mm_int8int2.py\
+    \ \u2014 a Triton tiled/grouped GEMM computing A(int8) @ B(int2, packed 4-per-uint8),\
+    \ which unpacks the 2-bit weights on the fly inside the K-loop with a `3 << (2*i)`\
+    \ mask plus right-shift and a -1 bias correction, accumulating via `tl.dot(...,\
+    \ out_dtype=tl.int32)` into an int32 output. The outer loop runs 4 times, once\
+    \ per 2-bit field of the packed uint8, so each pass re-walks matrix B extracting\
+    \ a different weight."
+  source_baseline: "The unpack-then-dense-matmul PyTorch path that this kernel fuses,\
+    \ taken from the PR's own correctness test test/transformers/test_mm_int8int2.py::test_kernel_correctness:\
+    \ `unpacked = unpack_weights(u.T, bits=2).T` (the `unpack_weights` helper in the\
+    \ same new file, a loop of mask/shift ops materializing the full int32 weight\
+    \ matrix) followed by `torch.matmul(ht.to(torch.float32), unpacked.T.contiguous().to(torch.float32))`.\
+    \ This is a high-level PyTorch reference, not a pre-existing hand-written kernel\
+    \ \u2014 the file is brand new in this PR and there was no prior int8xint2 matmul\
+    \ in the repo, so the BEFORE is materialization of the unpacked weights plus a\
+    \ dense float matmul."
+  exclusions:
+  - "`pack_weights` in src/liger_kernel/ops/experimental/mm_int8int2.py \u2014 an\
+    \ inverse packing utility used only by the round-trip test, not a benchmarkable\
+    \ kernel."
+  - "`unpack_weights` as a standalone target \u2014 it belongs to the baseline being\
+    \ replaced, not a separate optimization to benchmark on its own."
+  - "The 15 `triton.Config` entries in `get_autotune_config()` \u2014 BLOCK_SIZE_M/N/K,\
+    \ GROUP_SIZE_M, num_stages and num_warps are tile-size micro-variations and autotune\
+    \ plumbing for the single kernel, i.e. workloads rather than variants."
+  - "The `tl.static_assert` on `K % (4 * BLOCK_SIZE_K) == 0` \u2014 an input-shape\
+    \ guard, not an optimization."
+  - "test/transformers/test_mm_int8int2.py (`test_kernel_correctness`, `test_unpack_pack_correctness`)\
+    \ \u2014 tests only."
+  - "README.md experimental-kernel table row and description bullet \u2014 docs only."
+architecture: sm75+
+task_format: 1

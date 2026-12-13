@@ -1,0 +1,51 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/588
+repo: flashinfer-ai/flashinfer
+pr_title: 'perf: fix the performance issue of `append_paged_kv_cache`'
+description: 'Two kernels: (1) a Triton kernel that converts append_indptr + seq_lens
+  to per-token batch_indices and positions (CSR2COO-like), and (2) a redesigned CUDA
+  AppendPagedKVCacheKernel that parallelizes across nnz tokens using occupancy-aware
+  grid sizing and supports non-contiguous K/V strides.'
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#588 (append_paged_kv_cache_kernel)
+variant_key: append_paged_kv_cache_kernel
+focus:
+  target: '`AppendPagedKVCacheKernel` in include/flashinfer/page.cuh (plus its launcher
+    `AppendPagedKVCache` in the same file): the rewritten paged-KV append kernel that
+    parallelizes over the `nnz` appended tokens using a grid-stride loop (`for (i
+    = cta_id; i < nnz; i += num_ctas)`) with `#pragma unroll 4`, indexes pages via
+    `paged_kv.page_size.divmod(paged_kv.indptr[batch_indices[i]] * paged_kv.page_size
+    + positions[i], page_iter, entry_idx)` using precomputed `batch_indices`/`positions`,
+    and reads the source K/V through explicit `append_k_stride_n/h` and `append_v_stride_n/h`
+    strides so non-contiguous (e.g. fused-QKV-sliced) inputs are supported. The launcher
+    sizes the grid from occupancy: `cudaOccupancyMaxActiveBlocksPerMultiprocessor`
+    then `nblks = min(num_blocks_per_sm, ceil_div(nnz, num_sms)) * num_sms`.'
+  source_baseline: "The pre-PR CUDA kernel `AppendPagedKVCachePrefillKernel` in include/flashinfer/page.cuh\
+    \ at merge-base 83e541d8, launched with `dim3 nblks(batch_size)` (one CTA per\
+    \ request, marked `// NOTE(Zihao): could be slow for small batch size, will optimize\
+    \ later`). That baseline derives `seq_len`/`append_seq_len` from `paged_kv.indptr`/`last_page_len`/`append_indptr`\
+    \ on device, then serially loops `for (j = 0; j < append_seq_len; ++j)` over the\
+    \ request's tokens doing scalar `/` and `%` by `page_size`, and assumes fully\
+    \ contiguous `[nnz, num_heads, head_dim]` key/value. This baseline is an existing\
+    \ hand-written CUDA kernel, NOT a PyTorch reference \u2014 do not build a PyTorch/index_copy\
+    \ strawman for the AFTER side; the speedup is batch-parallel -> element-parallel\
+    \ launch geometry, so the BEFORE must keep the one-CTA-per-request grid."
+  exclusions:
+  - "`get_batch_indices_positions_kernel` and its wrapper `get_batch_indices_positions`\
+    \ in python/flashinfer/page.py \u2014 the Triton ragged->COO conversion, a separate\
+    \ variant."
+  - "`get_seq_lens` in python/flashinfer/page.py \u2014 a few-element torch.clamp/arithmetic\
+    \ helper on `kv_indptr`/`kv_last_page_len`, not a kernel."
+  - Signature/plumbing churn in python/csrc/page.cu, python/csrc/flashinfer_page_ops.cu
+    and python/csrc_aot/flashinfer_ops.cu that swaps `append_indptr` for `batch_indices`/`positions`
+    and reads `append_key.strides()`.
+  - "The `CHECK_INPUT` -> `CHECK_LAST_DIM_CONTIGUOUS` relaxation and the `CHECK_EQ(append_value.size(2),\
+    \ head_dim)` typo fix in python/csrc/page.cu \u2014 validation/correctness fixes."
+  - "`AppendPagedKVCacheDecodeKernel` / `AppendPagedKVCacheDecode` \u2014 untouched\
+    \ by this PR."
+  - Test changes in src/test_page.cu (separate k_data/v_data buffers) and tests/test_page.py
+    (`contiguous` parametrization), and the benchmarks/bench_append_paged_kv_cache.py
+    call-site update.
+  - The `from .page import ...` re-exports in python/flashinfer/__init__.py.
+architecture: sm70+
+task_format: 1

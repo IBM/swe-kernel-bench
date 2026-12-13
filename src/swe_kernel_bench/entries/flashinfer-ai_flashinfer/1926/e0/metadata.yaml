@@ -1,0 +1,45 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/1926
+repo: flashinfer-ai/flashinfer
+pr_title: Add layernorm op for inputs of mixed dtype
+description: A CUDA layernorm kernel ported from TensorRT-LLM that supports mixed
+  dtype (bf16 input/output with fp32 gamma/beta), using block reductions and optional
+  shared memory caching, with vectorized loads for hidden dims divisible by 2
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#1926
+variant_key: general_layernorm
+focus:
+  target: '`generalLayerNorm` CUDA kernel and its `LayerNorm` / `dispatch_layernorm_type`
+    / `dispatch_layernorm_type_square_method` launchers added in include/flashinfer/norm.cuh,
+    exposed as `flashinfer.layernorm` (flashinfer/norm.py) via `layernorm()` in csrc/norm.cu.
+    One block per token: a block-reduce for the mean, a second block-reduce for the
+    variance, then a normalize+scale+shift pass, with the input optionally cached
+    in dynamic shared memory (`USE_SHMEM`) and vectorized as half2/bfloat162 (`packed_as<T,2>`)
+    when hidden_dim is even. Handles the mixed-dtype case the PR title refers to:
+    bfloat16 input/output with float32 gamma/beta.'
+  source_baseline: "No pre-PR kernel existed \u2014 layernorm was not in FlashInfer\
+    \ before this PR (only RMSNorm variants). The BEFORE is the PyTorch reference\
+    \ the new test checks against in tests/utils/test_norm.py::test_layernorm: `F.layer_norm(x.float(),\
+    \ (hidden_size,), gamma, beta, eps).to(dtype)`, i.e. upcast bf16 input to fp32,\
+    \ apply torch layer_norm with fp32 gamma/beta, cast the result back to bf16. Do\
+    \ NOT use the existing `RMSNormKernel`/`GemmaRMSNormKernel` in norm.cuh as the\
+    \ baseline \u2014 they compute a different function."
+  exclusions:
+  - "The TRT-LLM helper headers vendored in for this kernel \u2014 `include/flashinfer/trtllm/common/cudaUtils.h`\
+    \ (`num_elems`, `packed_as`) and `include/flashinfer/trtllm/common/reduceKernelUtils.cuh`\
+    \ (`blockReduceSum`, `blockReduceSumV2`, `blockAllReduceMax`, warp reduces): support\
+    \ code, not a separate optimization. Copy in only what the kernel needs."
+  - "The quantization / clamping / per-token-scale / per-token-sum branches inside\
+    \ `generalLayerNorm` (`scale_orig_quant_per_tensor`, `scale_orig_quant_per_token`,\
+    \ `sum_per_token`, `normed_output_quant`, `clamp_ptr`, `QuantTypeStaticVals`):\
+    \ all passed as nullptr/false by `LayerNorm`, dead in this PR \u2014 do not benchmark\
+    \ or keep them."
+  - 'The `USE_DIFF_OF_SQUARES=true` code path: `use_diff_of_squares` is hard-coded
+    false by `LayerNorm`, so it is a dead micro-variation, not a variant.'
+  - 'Plumbing: `TVM_FFI_DLL_EXPORT_TYPED_FUNC(layernorm, ...)` in csrc/flashinfer_norm_binding.cu,
+    the `-DENABLE_BF16 -DENABLE_FP8` nvcc flags in flashinfer/jit/norm.py, the re-export
+    in flashinfer/__init__.py, docs/api/norm.rst, and the `register_fake_op` shim.'
+  - "tests/utils/test_norm.py::test_layernorm \u2014 use it only to derive correctness\
+    \ reference and shapes, it is not itself a variant."
+architecture: sm80+
+task_format: 1

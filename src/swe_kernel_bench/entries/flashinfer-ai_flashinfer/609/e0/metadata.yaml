@@ -1,0 +1,54 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/609
+repo: flashinfer-ai/flashinfer
+pr_title: Improve parallelism in RoPE with pos_ids
+description: Post-PR kernel flattens token index and head index into a single global
+  index (idx / (num_qo_heads+num_kv_heads) selects the token, idx % ... selects the
+  q or k head), removing the inner head loops and multiplying the grid size by (num_qo_heads+num_kv_heads);
+  freq/cos/sin computation is also fused into one loop with scalar freq instead of
+  a vec_t register array, reducing register pressure.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#609
+variant_key: rope_pos_ids_head_parallel
+focus:
+  target: '`BatchQKApplyRotaryPosIdsKernel` in include/flashinfer/pos_enc.cuh (post-PR
+    form, lines ~224-290), together with its grid sizing in the `BatchQKApplyLlama31RotaryPosIds`
+    launcher (`dim3 nblks((nnz + bdy - 1) / bdy * (num_qo_heads + num_kv_heads))`).
+    The AFTER flattens (token, head) into one linear index: each thread-block row
+    `idx = blockIdx.x * blockDim.y + threadIdx.y` handles exactly one (pos_idx, head_idx)
+    pair, with `pos_idx = idx / (num_qo_heads + num_kv_heads)` and `head_idx = idx
+    % (num_qo_heads + num_kv_heads)` selecting either a qo head or a kv head, so all
+    qo+kv heads are spread across separate blocks. It also fuses the frequency computation
+    with `__sincosf` into a single per-element loop, using a scalar `float freq` instead
+    of materializing a `vec_t<float, vec_size> freq`.'
+  source_baseline: "The pre-PR version of this same kernel `BatchQKApplyRotaryPosIdsKernel`\
+    \ in include/flashinfer/pos_enc.cuh at merge-base 45e9273ecb3513cac03310ce1658d31009f4a1f2\
+    \ \u2014 an existing hand-written CUDA kernel, NOT a PyTorch reference. In the\
+    \ BEFORE, one block row handles a whole token (`idx = bx * bdy + ty`, guarded\
+    \ by `idx < nnz`) and loops serially over all heads via two `#pragma unroll 1`\
+    \ loops over `qo_head_idx` in [0, num_qo_heads) and `kv_head_idx` in [0, num_kv_heads),\
+    \ with the grid sized `dim3 nblks((nnz + bdy - 1) / bdy)`; frequencies are precomputed\
+    \ into a `vec_t<float, vec_size> freq` in a separate loop before the sin/cos loop.\
+    \ The speedup comes from exposing num_qo_heads+num_kv_heads times more blocks,\
+    \ so it only shows up at low batch/nnz (decode), where the old grid under-occupied\
+    \ the GPU \u2014 benchmark small nnz, not just large prefill shapes. Do not build\
+    \ a torch-level RoPE strawman as the baseline."
+  exclusions:
+  - "`BatchQKApplyRotaryPosIdsCosSinCacheKernel` and its launcher `BatchQKApplyRotaryPosIdsCosSinCache`\
+    \ in pos_enc.cuh \u2014 untouched by this PR (its grid stays `(nnz + bdy - 1)\
+    \ / bdy`)."
+  - "`BatchQKApplyRotaryKernel` and the launchers `BatchQKApplyRotary`, `BatchQKApplyRotaryInPlace`,\
+    \ `BatchQKApplyLlama31Rotary` \u2014 the ragged/indptr-based RoPE path, unchanged\
+    \ (only shifted by line numbers)."
+  - 'The `BatchQKApplyRotaryPosIds` launcher''s grid, which this PR left at the old
+    `(nnz + bdy - 1) / bdy` while the kernel now expects the head-scaled grid: a latent
+    under-launch bug, not an optimization. Use the `BatchQKApplyLlama31RotaryPosIds`
+    grid formula (or scale the grid yourself) so the AFTER is correct.'
+  - "Pure-cosmetic churn in the diff: reindentation of `#pragma unroll`, `freq` renaming,\
+    \ and whitespace \u2014 a workload/style detail, not a separate variant."
+  - "The interleave vs non-interleave template branches, head_dim/dtype dispatch (`DISPATCH_INTERLEAVE`,\
+    \ `DISPATCH_HEAD_DIM`) and vec_size choices \u2014 micro-variations/workload axes\
+    \ of the same kernel, not separate variants."
+architecture: sm70+
+task_format: 1

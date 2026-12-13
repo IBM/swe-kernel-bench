@@ -1,0 +1,44 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/12642
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[None][feat] Add triton paged attention for AutoDeploy'
+description: Two-stage flash-decode Triton paged attention with HND-layout combined
+  KV cache, GQA batching, page-aligned KV iteration, split-K parallelism for GPU saturation,
+  and a separate KV-cache update kernel
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TensorRT-LLM#12642 (triton_paged_flash_decode)
+variant_key: triton_paged_flash_decode
+focus:
+  target: 'The two-stage FlashDecoding paged decode path in tensorrt_llm/_torch/auto_deploy/custom_ops/attention/triton_paged_attention.py:
+    `_flash_decode_stage1_kernel` (GQA head-batched, page-aligned split-KV partial
+    attention producing partial_o/partial_lse) plus `_flash_decode_stage2_kernel`
+    (LSE-weighted cross-split reduction), driven by the `triton_paged_decode` launcher
+    and its `_get_num_splits` heuristic. Single-token-per-sequence decode attention
+    over a combined HND paged KV cache of shape [num_blocks, 2, n_kv_heads, page_size,
+    head_dim].'
+  source_baseline: "The PyTorch reference this kernel is checked against in tests/unittest/auto_deploy/singlegpu/custom_ops/attention/test_triton_paged_attention.py::TestTritonPagedDecodeKernel::test_decode_kernel_vs_pytorch_reference\
+    \ \u2014 gather the paged KV cache into dense [B, n_kv_heads, seq_len, head_dim]\
+    \ tensors, repeat_interleave K/V for GQA, and call torch.nn.functional.scaled_dot_product_attention(is_causal=False)\
+    \ on q.unsqueeze(2). Note the pre-PR in-repo alternative is the *non-paged* flash-decode\
+    \ pair `gqa_attention_kv_stage1`/`attention_kv_stage2` in triton_attention_with_kv_cache.py,\
+    \ which operates on a contiguous [batch, seq, head, dim] cache and therefore cannot\
+    \ consume the paged HND cache; if a hand-written baseline is used it must be that\
+    \ kernel or FlashInfer's BatchDecodeWithPagedKVCacheWrapper (also used as a reference\
+    \ in TestFlashInferComparison::test_decode_vs_flashinfer), not an invented strawman."
+  exclusions:
+  - "`_paged_context_kernel` and the `triton_paged_context` prefill path \u2014 a\
+    \ separate variant."
+  - "`_fast_gather_sdpa_kernel` and the `use_sdpa` gather+cuDNN-SDPA branch inside\
+    \ `triton_paged_context` \u2014 belongs to the prefill variant."
+  - "`_update_paged_kv_cache_kernel` / `update_paged_kv_cache` \u2014 a memory-bound\
+    \ cache scatter used only to populate inputs; it replaces nothing and has no before/after."
+  - "`prepare_triton_paged_metadata`, `triton_paged_mha_with_cache`, their `register_fake`\
+    \ stubs, and the `TritonPagedAttention` AttentionRegistry descriptor \u2014 custom-op\
+    \ plumbing and graph integration."
+  - The `__init__.py` module-list edit and the l0_h100.yml / l0_b200.yml / test_llm_api_autodeploy.py
+    test-list additions.
+  - "The `triton.autotune` config list and `num_warps`/`num_stages`/`HEAD_RATIO_PADDED`\
+    \ choices on stage 1 \u2014 micro-variations of the same kernel, not separate\
+    \ variants."
+architecture: sm70+
+task_format: 1

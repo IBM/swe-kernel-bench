@@ -1,0 +1,49 @@
+pr_url: https://github.com/vllm-project/vllm/pull/23414
+repo: vllm-project/vllm
+pr_title: '[Model] New model support for Motif-1-Tiny'
+description: A fused CUDA kernel (poly_norm) that computes polynomial normalization
+  in a single pass, using vectorized FP16/BF16 loads (width-8 packed ops), cub::BlockReduce
+  over a float3 (sum of x^2, x^4, x^6), and fused inverse-std scaling + bias application.
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#23414
+variant_key: poly_norm
+focus:
+  target: '`vllm::poly_norm_kernel` and its host launcher `poly_norm(out, input, weight,
+    bias, epsilon)` in csrc/layernorm_kernels.cu, together with the `_f16VecPN<scalar_t,
+    width>` helper struct (`sum_pows`, `poly_norm_inplace`) it uses. Computes PolyNorm:
+    out = w0*RMSNorm(x^3) + w1*RMSNorm(x^2) + w2*RMSNorm(x) + b over the last dim,
+    fusing the three sum-of-powers reductions (x^2, x^4, x^6) into one cub::BlockReduce<float3>
+    pass and a single vectorized 128-bit read/write pass. Exposed as torch.ops._C.poly_norm
+    via csrc/torch_bindings.cpp / vllm/_custom_ops.py and reached through `PolyNorm.forward_cuda`
+    in vllm/model_executor/layers/layernorm.py.'
+  source_baseline: "The PyTorch reference added in the same PR: `PolyNorm.forward_native`\
+    \ in vllm/model_executor/layers/layernorm.py (equivalently `polynorm_naive` in\
+    \ benchmarks/kernels/benchmark_polynorm.py), which upcasts x to fp32 and materializes\
+    \ x**3, x**2 and x separately, calling `_norm` (x / sqrt(x.pow(2).mean(-1, keepdim=True)\
+    \ + eps)) three times and summing the weighted results. This is a genuine pre-PR-style\
+    \ high-level baseline \u2014 no PolyNorm kernel existed in vLLM before this PR,\
+    \ and it is the same reference used by tests/kernels/core/test_layernorm.py::test_poly_norm\
+    \ and by the PR's own benchmark."
+  exclusions:
+  - "The pre-existing `rms_norm_kernel` and `fused_add_rms_norm_kernel` in csrc/layernorm_kernels.cu\
+    \ \u2014 untouched by this PR; do not benchmark RMSNorm."
+  - "The generic (width == 0) `poly_norm_kernel` overload \u2014 a fallback dispatch\
+    \ specialization of the same op for unaligned/non-fp16 inputs, not a separate\
+    \ optimization; keep it only as the fallback branch of the single launcher."
+  - "The block-size heuristic in `poly_norm` (`max_block_size = (num_tokens < 256)\
+    \ ? 1024 : 256`) and the 16-byte-alignment / hidden_size % 8 dispatch \u2014 launcher\
+    \ configuration of the same kernel, not a distinct variant."
+  - 'Plumbing: the `poly_norm` declaration in csrc/ops.h, the binding in csrc/torch_bindings.cpp,
+    and the wrapper in vllm/_custom_ops.py.'
+  - "The whole Motif model implementation vllm/model_executor/models/motif.py and\
+    \ its registration in vllm/model_executor/models/registry.py \u2014 model code,\
+    \ no kernel."
+  - "The 3-line change in vllm/attention/backends/differential_flash_attn.py \u2014\
+    \ model-enablement plumbing, not an optimization."
+  - 'Tests and docs: tests/kernels/core/test_layernorm.py::test_poly_norm, tests/models/registry.py,
+    tests/models/test_initialization.py, docs/models/supported_models.md.'
+  - "benchmarks/kernels/benchmark_polynorm.py itself \u2014 the PR's harness; reuse\
+    \ its shapes but do not treat it as a variant."
+architecture: sm80+
+task_format: 1

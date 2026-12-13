@@ -1,0 +1,56 @@
+pr_url: https://github.com/cupy/cupy/pull/8916
+repo: cupy/cupy
+pr_title: Add cupyx.scipy.ndimage.find_objects
+description: A CUDA elementwise kernel that processes pixels_per_thread elements at
+  a time, locally tracking per-label min/max coordinates and using atomicMin/atomicMax
+  to update a global bounding-box array for each integer label
+source_type: cuda
+target_type: cuda
+name: cupy/cupy#8916
+variant_key: bbox_coords
+focus:
+  target: "The `get_bbox_coords_kernel` ElementwiseKernel factory in `cupyx/scipy/ndimage/_measurements.py`,\
+    \ driven by the new `find_objects(input, max_label=0)` entry point in the same\
+    \ file. The generated kernel (named `cucim_bbox_{ndim}d_{coord_char}_batch{pixels_per_thread}`)\
+    \ computes, for every integer label in an N-D C-contiguous labeled image, the\
+    \ per-axis min/max coordinate bounding box into a `(max_label, 2*ndim)` uint32/uint64\
+    \ `bbox` array. Each GPU thread walks a strip of `pixels_per_thread` (32) sequential\
+    \ raveled pixels, unravels the linear index into `in_coord` via the generated\
+    \ `_unravel_loop_index` / `_unravel_loop_index_declarations` code, accumulates\
+    \ per-label min/max in thread-local `bbox_min`/`bbox_max` registers keyed by an\
+    \ `encountered_labels` run-list, and only then flushes to global memory with `atomicMin`/`atomicMax`\
+    \ \u2014 so the batching-plus-local-accumulation scheme is what amortizes the\
+    \ atomics and is the point of the optimization."
+  source_baseline: "There is no pre-PR CuPy implementation: `find_objects` did not\
+    \ exist in `cupyx.scipy.ndimage` before this PR, so the baseline must be written,\
+    \ not taken from the repo. The correct BEFORE is a high-level reference that computes\
+    \ the same label bounding boxes \u2014 either the host-side `scipy.ndimage.find_objects`\
+    \ that the new tests in `tests/cupyx_tests/scipy_tests/ndimage_tests/test_measurements.py`\
+    \ (class `TestFindObjects`, via `@testing.numpy_cupy_equal(scipy_name='scp')`)\
+    \ check the result against, or its natural CuPy/array-API equivalent (e.g. per-label\
+    \ masking / `argwhere` / an `ElementwiseKernel` doing one atomicMin+atomicMax\
+    \ per pixel with no per-thread batching). The PR description states the first\
+    \ commit was exactly the naive one-pixel-per-thread atomic elementwise kernel,\
+    \ so a one-pixel-per-thread atomic kernel is the most faithful BEFORE; note that\
+    \ this baseline is itself a plain reference, not an already-tuned hand-written\
+    \ kernel."
+  exclusions:
+  - "`create_bbox_slice_tuple` in `cupyx/scipy/ndimage/_bbox_slices.pyx` / `.pxd`\
+    \ \u2014 host-side Cython loop turning bbox coordinates into Python slice tuples;\
+    \ CPU post-processing after a device sync, not a GPU kernel."
+  - "The `pixels_per_thread` value (32 in `find_objects`, default 32 in `get_bbox_coords_kernel`)\
+    \ \u2014 a tuning knob of the same kernel, i.e. a workload/config dimension, not\
+    \ a separate variant."
+  - "The 1-D vs 2-D vs 3-D and uint32 vs uint64 (`coord_dtype`) code-gen branches\
+    \ \u2014 dtype/rank specializations of one kernel, so workloads rather than variants."
+  - "The `_check_axes` reordering fix in `cupyx/scipy/ndimage/_util.py` \u2014 an\
+    \ unrelated correctness fix."
+  - "The `find_objects` export in `cupyx/scipy/ndimage/__init__.py`, the `_bbox_slices`\
+    \ entry in `install/cupy_builder/_features.py`, and the `docs/source/reference/scipy_ndimage.rst`\
+    \ listing \u2014 plumbing/build/docs."
+  - "The `TestFindObjects` tests in `tests/cupyx_tests/scipy_tests/ndimage_tests/test_measurements.py`\
+    \ \u2014 correctness tests (usable as a correctness oracle, but not a benchmark\
+    \ target)."
+  - The `value_indices` docstring typo fix (`rangle` -> `range`) in `_measurements.py`.
+architecture: sm70+
+task_format: 1

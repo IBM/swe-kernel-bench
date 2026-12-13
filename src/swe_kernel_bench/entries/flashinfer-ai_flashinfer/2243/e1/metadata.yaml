@@ -1,0 +1,44 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2243
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: RMSNorm/Fused RMSNorm + FP8 Quantization kernels'
+description: 'Fused RMSNorm + FP8 quantization CUDA kernels: vectorized loads, warp+block
+  reduction for sum-of-squares, applies normalization with weight, multiplies by inverse
+  scale, clamps to [-448, 448] FP8 range, and stores FP8 output. Variant additionally
+  fuses residual add and writes back updated residual.'
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#2243 (fused_add_rmsnorm_quant)
+variant_key: fused_add_rmsnorm_quant
+focus:
+  target: '`FusedAddRMSNormQuantKernel` and its launcher `norm::FusedAddRMSNormQuant`
+    in include/flashinfer/norm.cuh, exposed via `fused_add_rmsnorm_quant` in csrc/norm.cu
+    and `flashinfer.norm.fused_add_rmsnorm_quant` in flashinfer/norm.py. A single
+    pass that adds input to residual, writes the summed value back to `residual` in
+    place while staging the fp32 sum in dynamic shared memory (`smem_x`, smem sized
+    `(ceil_div(num_warps,4)*4 + d) * sizeof(float)`), reduces sum-of-squares, then
+    normalizes, scales by 1/scale, clamps to [-448, 448] and writes a separate FP8
+    (e4m3) `output` tensor.'
+  source_baseline: 'The unfused pre-PR path: existing `flashinfer.norm.fused_add_rmsnorm`
+    (`FusedAddRMSNormKernel`, which updates input/residual in place in FP16/BF16)
+    followed by a separate scale+clamp+cast-to-FP8 kernel; equivalently the eager
+    PyTorch reference `fused_add_rms_norm_quant` added in tests/utils/test_norm.py
+    (x+residual -> save residual -> variance/rsqrt -> *weight -> *inv_scale -> clamp
+    -> to(float8_e4m3fn)). Baseline''s norm half is already an optimized CUDA kernel;
+    this variant differs from `rmsnorm_quant` in that it cannot be in-place (input
+    and output dtypes differ) and must keep the fp32 sum in shared memory for the
+    second pass.'
+  exclusions:
+  - "`RMSNormQuantKernel` / `norm::RMSNormQuant` / `rmsnorm_quant` \u2014 the non-residual\
+    \ variant, benchmarked separately."
+  - TVM-FFI binding plumbing in csrc/flashinfer_norm_binding.cu and the TensorView
+    shape/device/contiguity CHECK_* validation in csrc/norm.cu.
+  - 'Python wrapper boilerplate: `register_custom_op`/`register_fake_op` `_fused_add_rmsnorm_quant_fake`
+    and docstrings in flashinfer/norm.py.'
+  - Tests `test_fused_add_rmsnorm_quant` / `test_norm_quant` and the `#include <cstdint>`
+    addition in norm.cuh.
+  - "The `enable_pdl` griddepcontrol toggle, hard-coded 448.0f FP8 limit, and dtype/scale\
+    \ parametrizations \u2014 config knobs of this one kernel."
+  - 'Untouched sibling kernels in norm.cuh: `GemmaFusedAddRMSNorm`, `QKRMSNormKernel`,
+    `layernorm`.'
+architecture: sm90+
+task_format: 1

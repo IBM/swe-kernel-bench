@@ -1,0 +1,50 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/1843
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: add warp-level persistent qk norm'
+description: A persistent warp-level RMSNorm CUDA kernel (QKRMSNormKernel) for 3D
+  [batch, num_heads, head_dim] tensors where each warp handles one (batch, head) pair,
+  uses warp shuffle reduction (no shared memory), supports non-contiguous strides,
+  and uses persistent grid sized via cudaOccupancyMaxActiveBlocksPerMultiprocessor.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#1843
+variant_key: qk_rmsnorm
+focus:
+  target: "`QKRMSNormKernel<VEC_SIZE, T>` and its launcher `norm::QKRMSNorm` in include/flashinfer/norm.cuh\
+    \ \u2014 a warp-level persistent RMSNorm over the last dimension of a 3D tensor\
+    \ [batch_size, num_heads, head_dim]. One warp owns a whole (batch, head) row so\
+    \ the reduction is a pure `math::shfl_xor_sync` warp reduction with zero shared\
+    \ memory and no `__syncthreads`; the grid is sized to occupancy (`cudaOccupancyMaxActiveBlocksPerMultiprocessor`\
+    \ * SM count, 4 warps/block) and warps loop over `batch_size * num_heads` jobs\
+    \ persistently. It takes independent `stride_input_n`/`stride_input_h` and `stride_output_n`/`stride_output_h`,\
+    \ so it also handles tensors that are non-contiguous on the head (middle) dimension,\
+    \ e.g. a `q[:, :num_qo_heads, :]` slice."
+  source_baseline: 'The pre-PR CUDA path, NOT a PyTorch strawman: `RMSNormKernel<VEC_SIZE,
+    T>` / `norm::RMSNorm` in include/flashinfer/norm.cuh, which is an existing hand-written
+    vectorized kernel and remains in the tree unchanged. Pre-PR `rmsnorm` in csrc/norm.cu
+    enforced `CHECK_DIM(2, input)`, so a QK norm had to be expressed as a 2D call
+    over batch_size*num_heads rows (a `.view`/`.reshape` that is only legal when the
+    head dim is contiguous, else a copy). That baseline launches one CTA per row with
+    `min(1024, d/vec_size)` threads and pays a shared-memory cross-warp reduction
+    (`smem[ty]` + two `__syncthreads`) plus a grid of batch_size*num_heads blocks
+    each doing very little work. `llama_rms_norm` in tests/utils/test_norm.py is the
+    numerical reference for correctness only.'
+  exclusions:
+  - "The ndim-based dispatch added to `rmsnorm` in csrc/norm.cu (the `if (input_ndim\
+    \ == 2) ... else if (input_ndim == 3)` branch, the new `CHECK_LAST_DIM_CONTIGUOUS_INPUT(output)`\
+    \ and `CHECK_DIM(3, output)` checks) \u2014 plumbing that selects the kernel,\
+    \ not a separate optimization."
+  - 'The 2D branch of `rmsnorm` in csrc/norm.cu: it still calls the unmodified `norm::RMSNorm`/`RMSNormKernel`;
+    that kernel is the baseline, not a second variant.'
+  - "The docstring-only edit to `rmsnorm` in flashinfer/norm.py (2D/3D shape wording)\
+    \ \u2014 documentation."
+  - "The new `test_qknorm` test in tests/utils/test_norm.py and its `contiguous`/`specify_out`\
+    \ parametrizations \u2014 correctness test, not a benchmark target."
+  - "`RMSNormQuantKernel`, `FusedAddRMSNormKernel` and the other kernels in include/flashinfer/norm.cuh\
+    \ \u2014 untouched by this PR."
+  - "Choices internal to the one kernel \u2014 VEC_SIZE via `std::gcd(16/sizeof(T),\
+    \ d)`, `num_warps = 4`, and the PDL `griddepcontrol` / `cudaLaunchAttributeProgrammaticStreamSerialization`\
+    \ toggle \u2014 micro-variations and workload knobs of the same kernel, not separate\
+    \ variants."
+architecture: sm70+
+task_format: 1

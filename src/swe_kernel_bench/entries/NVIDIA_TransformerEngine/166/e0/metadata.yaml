@@ -1,0 +1,56 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/166
+repo: NVIDIA/TransformerEngine
+pr_title: Faster split of QKV for FlashAttention
+description: Two CUDA kernels (fwd/bwd) that perform a fused QKV split and layout
+  transformation using vectorized 64-bit loads/stores per warp, converting interleaved
+  [s,b,n,3h] to [3,b,s,n,h] (fwd) and the reverse (bwd) for FlashAttention.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TransformerEngine#166 (fa_prepare_fwd)
+variant_key: fa_prepare_fwd
+focus:
+  target: '`flash_attention::prepare_kernel_fwd<T>` and its launcher `fa_prepare_fwd(at::Tensor
+    qkvi)` in transformer_engine/pytorch/csrc/extensions.cu. A single fused CUDA kernel
+    that takes the interleaved QKV tensor produced by the fused QKV GEMM, laid out
+    as [s, b, n, 3*h] (h == 128, fp16/bf16), and writes the transposed, de-interleaved
+    output [3, b, s, n, h] in one pass. Each warp owns one (s, b) pair, uses vectorized
+    64-bit (`nvec = sizeof(uint64_t)/2` = 4 elements) loads/stores, and blockIdx.y
+    selects which of q/k/v is being gathered; block_size = 512, warp_size = 32, load_size
+    = 128.'
+  source_baseline: "The pre-PR PyTorch path in `FlashAttention.forward` in transformer_engine/pytorch/transformer.py,\
+    \ which was literally the one line `query_layer, key_layer, value_layer = [x.transpose(0,1).contiguous()\
+    \ for x in (query_layer, key_layer, value_layer)]`. That is three separate non-contiguous\
+    \ strided ATen copy kernels (one `.contiguous()` per tensor, each reading a stride-3h\
+    \ slice of the interleaved QKV buffer), which the new kernel replaces with a single\
+    \ launch. The baseline is genuine high-level PyTorch, NOT a pre-existing hand-written\
+    \ CUDA kernel, so a `transpose(0,1).contiguous()`-per-tensor reference is the\
+    \ faithful BEFORE rather than a strawman. In the PR the new path is guarded by\
+    \ `_check_if_interleaved(q, k, v)` plus `shape[-1] == 128 and shape[0]*shape[1]\
+    \ >= 512`, and the `else` branch keeps the old triple-`.contiguous()` code as\
+    \ the fallback \u2014 that else branch IS the baseline."
+  exclusions:
+  - "`flash_attention::prepare_kernel_bwd` / `fa_prepare_bwd` in extensions.cu \u2014\
+    \ the reverse gather (3 x [s,b,n,h] -> [b,s,n,3h]); it is a sibling variant with\
+    \ its own inputs and its own before/after."
+  - "`_SplitLastDim` autograd function in transformer.py \u2014 its backward is a\
+    \ pure-Python zero-copy `Tensor.set_()` aliasing trick that elides a `torch.cat`;\
+    \ no kernel is added, so it is not separately benchmarkable as a GPU kernel."
+  - "The `_PrepareQKVForFA(torch.autograd.Function)` wrapper and the `split_tensor_along_dim`\
+    \ / `torch.squeeze` plumbing around the kernel in transformer.py \u2014 dispatch\
+    \ glue for a single kernel."
+  - "`_check_if_interleaved` and the `shape[-1] == 128 / shape[0]*shape[1] >= 512`\
+    \ dispatch predicate in FlashAttention.forward \u2014 applicability guard, not\
+    \ an optimization."
+  - "The `NVTE_CHECK` stride/shape/dtype validation in `fa_prepare_fwd` and the `m.def(\"\
+    fa_prepare_fwd\", ...)` pybind11 registration \u2014 argument checking and bindings."
+  - "The `is_in_onnx_export_mode()` guards added around the split calls in MultiHeadAttention.forward\
+    \ \u2014 an ONNX-export correctness fallback."
+architecture: sm80+
+output_layouts:
+- output_index: 0
+  layout: contiguous
+- output_index: 1
+  layout: contiguous
+- output_index: 2
+  layout: contiguous
+task_format: 1

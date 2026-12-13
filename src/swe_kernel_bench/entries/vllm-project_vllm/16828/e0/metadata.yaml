@@ -1,0 +1,50 @@
+pr_url: https://github.com/vllm-project/vllm/pull/16828
+repo: vllm-project/vllm
+pr_title: '[Kernel] Unified Triton kernel that doesn''t distinguish between prefill
+  + decode'
+description: A unified Triton kernel (triton_unified_attention) that handles arbitrary
+  query length like flash_attn_varlen_func, performing GQA packing along the query
+  dimension for better Tensor Core utilization, supporting causal masking, sliding
+  window, softcap, ALiBi, and FP8 KV cache.
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#16828
+variant_key: kernel_unified_attention_2d
+focus:
+  target: "`kernel_unified_attention_2d` and its launcher `unified_attention` in the\
+    \ new file `vllm/attention/ops/triton_unified_attention.py` \u2014 a single Triton\
+    \ varlen paged-attention kernel that handles arbitrary query lengths (prefill,\
+    \ decode, and chunked prefill) in one launch, with GQA 'packing' along the query\
+    \ dimension (BLOCK_Q = BLOCK_M // num_queries_per_kv, tiles of shape [BLOCK_Q\
+    \ * num_queries_per_kv, HEAD_SIZE_PADDED]) so tensor cores are used by the `tl.dot(Q,\
+    \ K)` / `tl.dot(P, V)` in the online-softmax loop. Supports alibi slopes, sliding\
+    \ window, softcap, and fp8 K/V cache descaling."
+  source_baseline: "The pre-PR hand-written Triton path it replaces in `vllm/v1/attention/backends/triton_attn.py::TritonAttentionImpl.forward`:\
+    \ `chunked_prefill_paged_decode()` from `vllm/attention/ops/chunked_prefill_paged_decode.py`,\
+    \ which dispatches to TWO separate existing Triton kernels \u2014 `context_attention_fwd`\
+    \ (from `vllm/attention/ops/prefix_prefill.py`, run only when `max_query_len >\
+    \ 1`, with `skip_decode=True`) plus `kernel_paged_attention_2d` for the decode\
+    \ rows. This baseline is an already-fast pair of hand-written Triton kernels,\
+    \ NOT a high-level PyTorch implementation \u2014 do not benchmark against a PyTorch/SDPA\
+    \ strawman. The naive `ref_paged_attn` helper in `tests/kernels/test_triton_unified_attention.py`\
+    \ is only a correctness reference, not the performance baseline."
+  exclusions:
+  - "The backend plumbing in `vllm/v1/attention/backends/triton_attn.py`: swapping\
+    \ `PagedAttention.split_kv_cache`/`write_to_paged_cache` for `kv_cache.unbind(0)`\
+    \ + `torch.ops._C_cache_ops.reshape_and_cache_flash` (a KV-cache layout change\
+    \ to match the FlashAttention backend), and the `logits_soft_cap is None -> 0`\
+    \ default \u2014 layout/plumbing around the one kernel, not a separately benchmarkable\
+    \ optimization."
+  - "The fp8 query quantization block added in `TritonAttentionImpl.forward` (`ops.scaled_fp8_quant`\
+    \ on the reshaped query when `kv_cache_dtype.startswith('fp8')`) \u2014 a dtype-support\
+    \ path feeding the same kernel, not its own variant."
+  - "The `sequesd_k` -> `seqused_k` typo rename in `triton_attn.py` \u2014 cosmetic."
+  - "The entire new test file `tests/kernels/test_triton_unified_attention.py`, including\
+    \ its `ref_paged_attn` reference \u2014 tests only."
+  - "The `triton_dejavu` JIT-cache decorator discussed in the PR description \u2014\
+    \ not present in this diff; do not add it."
+  - "Micro-variations of the same kernel (BLOCK_SIZE 16/32, head sizes 128/256, fp16/bf16/fp8,\
+    \ alibi/sliding-window/softcap toggles) \u2014 these are workloads of the single\
+    \ kernel, not separate variants."
+architecture: sm80+
+task_format: 1

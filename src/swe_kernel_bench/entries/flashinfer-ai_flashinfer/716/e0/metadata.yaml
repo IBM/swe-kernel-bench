@@ -1,0 +1,41 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/716
+repo: flashinfer-ai/flashinfer
+pr_title: Triton implementation of `silu_and_mul`
+description: Triton kernel that computes silu(x[:,:d]) * x[:,d:] over a 2D grid with
+  optional input/output scaling and clamping to fp8/fp16/bf16 ranges.
+source_type: cuda
+target_type: triton
+name: flashinfer-ai/flashinfer#716
+variant_key: silu_and_mul_triton
+focus:
+  target: '`silu_and_mul_kernel` in flashinfer/triton/kernels/activation.py, driven
+    by the `silu_and_mul` launcher in flashinfer/triton/activation.py. Computes `silu(x[:,
+    :d]) * x[:, d:]` for a 2D input of shape (b, 2*d) on a 2D grid (row, BLOCK_SIZE-tile
+    of d), with optional input dequant scale (`x_scale`) and output requant scale
+    (`o_scale`) fused into the same pass via `scale_and_clamp`.'
+  source_baseline: "Two things, and the distinction matters. For the plain unscaled\
+    \ fp16/bf16 case the pre-PR in-repo implementation is an already-fast hand-written\
+    \ CUDA kernel: `flashinfer::activation::act_and_mul_kernel<c_type, silu>` (include/flashinfer/activation.cuh)\
+    \ launched from `silu_and_mul` in csrc/activation.cu and exposed as `flashinfer.activation.silu_and_mul`\
+    \ in flashinfer/activation.py \u2014 do NOT invent a PyTorch strawman for this\
+    \ case, the vectorized CUDA kernel is the baseline to beat. For the scaled/quantized\
+    \ case (`x_scale` and/or `o_scale`, fp8 output dtypes) no pre-PR kernel exists,\
+    \ so the baseline is the unfused PyTorch reference composition used by the repo's\
+    \ tests: `x[..., d:] * torch.nn.functional.silu(x[..., :d])` (see tests/test_activation.py\
+    \ `test_fused_silu_mul`) plus explicit scale multiplies and a clamp/cast to the\
+    \ target dtype."
+  exclusions:
+  - "`scale_and_clamp` in flashinfer/triton/kernels/quant.py \u2014 a dtype-clamp\
+    \ helper inlined into the kernel, not a separately benchmarkable optimization;\
+    \ include it only as a dependency of the kernel."
+  - "The `HAS_X_SCALE` / `HAS_O_SCALE` constexpr specializations and the `BLOCK_SIZE=1024`\
+    \ choice \u2014 workload/config variations of one kernel, not separate variants."
+  - "The `dtype`/`o_scale` argument plumbing and output-allocation logic in the `silu_and_mul`\
+    \ wrapper in flashinfer/triton/activation.py \u2014 launcher glue around the single\
+    \ kernel."
+  - "The sibling activations `gelu_and_mul` / `gelu_tanh_and_mul` in csrc/activation.cu\
+    \ \u2014 untouched by this PR."
+  - "Existing Triton files flashinfer/triton/cascade.py and flashinfer/triton/kernels/cascade.py\
+    \ \u2014 unrelated pre-existing code in the same package."
+architecture: sm90+
+task_format: 1

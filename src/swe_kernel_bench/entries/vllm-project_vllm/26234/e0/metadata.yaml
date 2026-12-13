@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/26234
+repo: vllm-project/vllm
+pr_title: Vectorize RMS norm variance using vectorize_read_with_alignment
+description: The AFTER kernels use vllm::vectorize_read_with_alignment<8> with vec_op/scalar_op
+  lambdas so each thread issues wide aligned vector loads (with scalar fallback for
+  head/tail elements) when accumulating x*x, followed by the same cub BlockReduce
+  and normalization/quantization logic.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#26234 (rms_norm_vectorized_variance)
+variant_key: rms_norm_vectorized_variance
+focus:
+  target: "`rms_norm_kernel` in csrc/layernorm_kernels.cu \u2014 its variance (sum-of-squares)\
+    \ accumulation loop now reads the input row through `vllm::vectorize_read_with_alignment<8>`\
+    \ with a `vec_op`/`scalar_op` lambda pair instead of a scalar strided loop. Exposed\
+    \ as the `rms_norm` torch op (`torch.ops._C.rms_norm`, wrapped by `vllm._custom_ops.rms_norm`)."
+  source_baseline: "The pre-PR body of the SAME CUDA kernel `rms_norm_kernel` in csrc/layernorm_kernels.cu:\
+    \ a scalar grid-stride loop `for (int idx = threadIdx.x; idx < hidden_size; idx\
+    \ += blockDim.x) { const float x = (float)input[blockIdx.x * input_stride + idx];\
+    \ variance += x * x; }`. The baseline is an existing hand-written CUDA kernel\
+    \ that is already reasonably fast \u2014 NOT a PyTorch strawman. Everything after\
+    \ the variance loop (the cub::BlockReduce, rsqrtf, and the normalize+weight output\
+    \ loop) is byte-for-byte unchanged and must stay identical in both versions so\
+    \ the vectorized read is the only difference. The in-repo correctness reference\
+    \ is tests/kernels/core/test_layernorm.py / the RMSNorm forward_native path."
+  exclusions:
+  - "`rms_norm_static_fp8_quant_kernel` in csrc/layernorm_quant_kernels.cu \u2014\
+    \ the sibling variant `rms_norm_static_fp8_quant_vectorized_variance`."
+  - "`vectorize_read_with_alignment` / `vectorize_with_alignment` in csrc/quantization/vectorization_utils.cuh\
+    \ \u2014 a pre-existing helper this PR merely calls; it is not modified by the\
+    \ PR and is not itself the optimization."
+  - "`fused_add_rms_norm_kernel` in csrc/layernorm_kernels.cu \u2014 already used\
+    \ packed `_f16Vec` loads before the PR and is untouched."
+  - "The added `#include \"quantization/vectorization_utils.cuh\"` line \u2014 plumbing."
+  - "The output/normalize loop and the cub BlockReduce in the kernel \u2014 unchanged\
+    \ by the PR, not part of the optimization."
+  - "The lm_eval gsm8k accuracy run and tests/kernels/core/test_layernorm.py results\
+    \ in the PR description \u2014 validation, not an optimization."
+architecture: sm80+
+task_format: 1

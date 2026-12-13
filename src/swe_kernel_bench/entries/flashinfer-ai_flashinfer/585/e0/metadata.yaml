@@ -1,0 +1,54 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/585
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: support cached cos/sin in rope APIs'
+description: 'BatchQKApplyRotaryPosIdsCosSinCacheKernel: a CUDA kernel that applies
+  RoPE to Q and K tensors using precomputed fp32 cos/sin cache tables indexed by position
+  IDs, with support for interleaved and non-interleaved layouts.'
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#585
+variant_key: rope_pos_ids_cos_sin_cache
+focus:
+  target: "`BatchQKApplyRotaryPosIdsCosSinCacheKernel` and its launcher `BatchQKApplyRotaryPosIdsCosSinCache`\
+    \ in include/flashinfer/pos_enc.cuh \u2014 a fused RoPE kernel that applies rotary\
+    \ embedding to q (nnz, H_Q, D) and k (nnz, H_K, D) in one pass by gathering precomputed\
+    \ fp32 cos/sin rows via `cos_cache[pos_ids[i]]` / `sin_cache[pos_ids[i]]` (vectorized\
+    \ `vec_t<float, vec_size>` loads, one row of q and k per thread-block-row, strided\
+    \ q/k/q_rope/k_rope access, interleave and non-interleave paths through `vec_apply_llama_rope_cos_sin_interleave`\
+    \ / `vec_apply_llama_rope_cos_sin`). Exposed as `flashinfer.apply_rope_with_cos_sin_cache`\
+    \ and `apply_rope_with_cos_sin_cache_inplace` in python/flashinfer/rope.py via\
+    \ `apply_rope_pos_ids_cos_sin_cache` in python/csrc/rope.cu."
+  source_baseline: "The PyTorch reference for cached-cos/sin RoPE added in tests/rope_reference.py:\
+    \ `apply_rotary_pos_emb(q, k, cos, sin)` (which does `q * cos + rotate_half(q)\
+    \ * sin` with `rotate_half`, plus the `cos`/`sin` gather by `pos_ids`), with caches\
+    \ built by `generate_cos_sin_f32_cache`. Note the PR's own test `test_rope_cos_sin_cache`\
+    \ in tests/test_rope.py instead checks the new kernel against the pre-existing\
+    \ on-the-fly CUDA kernels `flashinfer.apply_rope_pos_ids` / `apply_llama31_rope_pos_ids`\
+    \ (`BatchQKApplyRotaryPosIdsKernel`), which compute cos/sin inside the kernel\
+    \ with `__sincosf` \u2014 that path is an already-fast hand-written CUDA kernel\
+    \ and is a numerical-equivalence check, not the performance baseline. Do not fabricate\
+    \ a baseline: use the eager PyTorch gather+rotate_half formulation above as the\
+    \ BEFORE."
+  exclusions:
+  - "The pre-existing on-the-fly kernels `BatchQKApplyRotaryPosIdsKernel`, `BatchQKApplyRotaryKernel`,\
+    \ `BatchQKApplyRotaryPosIds`, `BatchQKApplyLlama31Rotary(PosIds)` in include/flashinfer/pos_enc.cuh\
+    \ \u2014 unchanged by this PR, not the optimization."
+  - "The `CHECK_CUDA` -> `CHECK_LAST_DIM_CONTIGUOUS` input-validation change for `apply_rope`\
+    \ / `apply_rope_pos_ids` in python/csrc/rope.cu \u2014 a validation tweak, not\
+    \ a kernel optimization."
+  - "The `interleave` default flip from `True` to `False` in the `apply_llama31_rope*`\
+    \ Python wrappers in python/flashinfer/rope.py \u2014 an API default change; interleave\
+    \ vs non-interleave is a workload of the same kernel, not a separate variant."
+  - 'Pybind/plumbing: the `apply_rope_pos_ids_cos_sin_cache` binding in python/csrc/flashinfer_rope_ops.cu,
+    the `register_custom_op`/`register_fake_op` wrappers `_apply_rope_pos_ids_cos_sin_cache`
+    / `_fake_apply_rope_pos_ids_cos_sin_cache`, and the new re-exports in python/flashinfer/__init__.py.'
+  - "The inplace variant `apply_rope_with_cos_sin_cache_inplace` \u2014 the same kernel\
+    \ with q_rope/k_rope aliased to q/k, a workload of the single kernel rather than\
+    \ a distinct optimization."
+  - Test refactoring in tests/test_rope.py (merging `test_llama_rope*`/`test_llama31_rope*`
+    into parametrized `test_rope`, `test_rope_pos_ids`, `test_rope_cos_sin_cache`)
+    and docstring-only edits in python/flashinfer/rope.py.
+  - The unrelated import reordering in benchmarks/bench_append_paged_kv_cache.py and
+    the stray `#include <iostream>` added to include/flashinfer/pos_enc.cuh.
+architecture: sm70+
+task_format: 1

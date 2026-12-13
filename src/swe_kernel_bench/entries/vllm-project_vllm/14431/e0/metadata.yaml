@@ -1,0 +1,43 @@
+pr_url: https://github.com/vllm-project/vllm/pull/14431
+repo: vllm-project/vllm
+pr_title: '[Kernel] [V1] Further optimizations to ROCm (Triton) Backend to better
+  handle GQA.'
+description: The optimized Triton kernel launches one program per (sequence, KV head)
+  and loads all num_queries_per_kv query heads (padded to a power of two, min 16)
+  as a 2D tile, replacing the sum-of-products with tl.dot matrix multiplies for QK^T
+  and PV, transposing the V-cache access to (BLOCK_SIZE, HEAD_SIZE) layout, and applying
+  head masks in the online-softmax accumulation so each KV block is loaded once per
+  group.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#14431
+variant_key: kernel_paged_attention_2d_gqa
+focus:
+  target: '`kernel_paged_attention_2d` Triton kernel in vllm/attention/ops/chunked_prefill_paged_decode.py,
+    plus its launch configuration in `chunked_prefill_paged_decode` (grid changed
+    from (num_seqs, num_query_heads) to (num_seqs, num_kv_heads), new `num_queries_per_kv_padded`
+    constexpr). The AFTER groups all query heads sharing a KV head into one program,
+    loading Q as a (num_queries_per_kv_padded, HEAD_SIZE_PADDED) tile and computing
+    S = Q @ K and acc += P @ V with `tl.dot`, with a transposed V-cache access pattern
+    (offs_n on rows, offs_d on cols) and a `head_mask` guarding the padded head dimension.'
+  source_baseline: "The pre-PR version of the SAME Triton kernel `kernel_paged_attention_2d`\
+    \ in vllm/attention/ops/chunked_prefill_paged_decode.py (one program per (seq,\
+    \ query_head), scalar M/L, S computed via `tl.sum(K * Q[:, None], axis=0)` and\
+    \ acc via `tl.sum(V * P[None, :], axis=1)`). The baseline is an existing hand-written\
+    \ Triton paged-attention kernel, NOT a PyTorch reference \u2014 do not construct\
+    \ a torch/SDPA strawman baseline; check out the pre-PR kernel body and benchmark\
+    \ it directly against the new one at matching num_query_heads/num_kv_heads/head_size/block_size/seq_lens."
+  exclusions:
+  - 'Author/e-mail lines in the file header comment: docs only.'
+  - 'The `filter_by_query_len` / prefill branch of `chunked_prefill_paged_decode`
+    and the `context_attention_fwd` prefix-prefill call: unchanged plumbing.'
+  - 'The fp8 `target_dtype` view casting and `num_kv_heads = key.shape[1]` bookkeeping
+    in the launcher wrapper: plumbing for the single kernel, not a separate optimization.'
+  - 'Renaming `tmp` -> `seq_offset` and hoisting `context_len = seq_len - 1`: cosmetic,
+    part of the same kernel rewrite.'
+  - 'The SLIDING_WINDOW and USE_ALIBI_SLOPES branches reshaped to 2D: dtype/shape
+    adaptation inside the same kernel, a workload dimension rather than a separate
+    variant.'
+architecture: sm70+
+task_format: 1

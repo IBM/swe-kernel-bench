@@ -1,0 +1,36 @@
+pr_url: https://github.com/rapidsai/cuml/pull/5187
+repo: rapidsai/cuml
+pr_title: '[REVIEW] Kernel shap improvements'
+description: The same two kernels rewritten with a loop counter r starting from a
+  precomputed base row index, so the background row offset is r directly, eliminating
+  all modulo/integer-division operations from the inner loop while producing identical
+  dataset output.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: rapidsai/cuml#5187 (exact_rows_kernel)
+variant_key: exact_rows_kernel
+focus:
+  target: '`exact_rows_kernel` in cpp/src/explainer/kernel_shap.cu (post-PR version).
+    The background loop is rewritten to `for (int r = 0; r < nrows_background; r++)`
+    with `int row_idx = row_idx_base + r`, so the background read becomes `background[r
+    * ncols + col]` instead of `background[(row_idx % nrows_background) * ncols +
+    col]`, removing one integer modulo from the inner loop of the KernelSHAP exact-dataset
+    scatter.'
+  source_baseline: "The pre-PR `exact_rows_kernel` in the same file at base commit\
+    \ a9c5d3b \u2014 an existing hand-written CUDA kernel, NOT a PyTorch/high-level\
+    \ reference. It differs only by using `for (int row_idx = blockIdx.x*nrows_background;\
+    \ row_idx < blockIdx.x*nrows_background + nrows_background; row_idx += 1)` and\
+    \ the `% nrows_background` background index. Use that exact kernel as the BEFORE."
+  exclusions:
+  - "`sampled_rows_kernel` in the same file \u2014 the sibling variant, benchmarked\
+    \ separately."
+  - "The `kernel_dataset_impl` / `kernel_dataset` host launcher wrappers \u2014 unchanged\
+    \ plumbing, not an optimization."
+  - "The `nthreads = min(512, ncols)` / `nblks` launch configuration in `kernel_dataset_impl`\
+    \ \u2014 unchanged launcher config, part of this kernel's setup rather than a\
+    \ separate variant."
+  - "cpp/test/sg/shap_kernel.cu \u2014 existing gtest used only for correctness reference,\
+    \ not a variant."
+architecture: sm70+
+task_format: 1

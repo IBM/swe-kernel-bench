@@ -1,0 +1,42 @@
+pr_url: https://github.com/jax-ml/jax/pull/36442
+repo: jax-ml/jax
+pr_title: Add batched orgqr and ormqr kernels on GPU.
+description: Custom batched CUDA kernels that compute the product of elementary Householder
+  reflectors (orgqr applied to identity, ormqr applied to a user matrix) for small
+  matrices (m,n <= 128), parallelizing one block per batch element and one thread
+  per output column/row.
+source_type: cusolver
+target_type: cuda
+name: jax-ml/jax#36442 (orgqr_small_batched)
+variant_key: orgqr_small_batched
+focus:
+  target: '`LaunchOrgqrSmallBatchedKernel<T>` in jaxlib/gpu/householder_kernels.cu.cc,
+    which launches `ProductOfElementaryHouseholderReflectorsSmallBatchedLeftKernel<T,
+    /*IsOrgqr=*/true>` (one block per batch element, one thread per output column)
+    to form Q explicitly from geqrf''s packed Householder reflectors `a` plus `tau`.
+    Includes the new fast-path branch in `OrgqrImpl` in jaxlib/gpu/solver_kernels_ffi.cc
+    that selects it when `batch > 1 && m <= 128 && n <= 128`.'
+  source_baseline: 'The pre-PR `OrgqrImpl` in jaxlib/gpu/solver_kernels_ffi.cc, which
+    is an existing hand-written GPU path, NOT a high-level reference: it borrows a
+    cusolver handle and loops `for (i = 0; i < batch; ++i)` issuing one unbatched
+    vendor `solver::Orgqr<T>` (cusolverDnSorgqr/Dorgqr/Cungqr/Zungqr) call per matrix,
+    after a device-to-device memcpy of `a` into `out`. The BEFORE must be that serialized
+    per-matrix cusolver loop, since the point of the PR is batching many small matrices
+    into one launch; do not substitute a NumPy/JAX strawman for it.'
+  exclusions:
+  - "The batched ormqr path \u2014 `LaunchOrmqrSmallBatchedKernel` and the `OrmqrImpl`\
+    \ fast path: a separate variant."
+  - "`ProductOfElementaryHouseholderReflectorsSmallBatchedRightKernel` \u2014 reached\
+    \ only via the ormqr launcher's `left=false` branch, belongs to the ormqr variant."
+  - The `transpose`/conjugate handling of the left kernel, which orgqr always calls
+    with `transpose=false`.
+  - 'Build plumbing: `cuda_householder_kernels` in jaxlib/cuda/BUILD, `hip_householder_kernels`
+    in jaxlib/rocm/BUILD, the `exports_files` additions in jaxlib/gpu/BUILD, and the
+    householder_kernels.h declarations.'
+  - "The `gpuComplex`/`gpuDoubleComplex` explicit template specializations \u2014\
+    \ dtype micro-variations of the same kernel, not separate optimizations."
+  - 'Unrelated cosmetic cleanups in solver_kernels_ffi.cc: `int64_t(1)` -> `int64_t{1}`
+    in `Syevd64Impl` and `GesddWorkspaceSizeFromFormula`, include reordering, and
+    clang-format reflowing of `GesddImpl`.'
+architecture: sm70+
+task_format: 1

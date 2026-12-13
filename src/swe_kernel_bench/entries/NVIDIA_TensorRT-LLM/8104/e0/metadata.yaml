@@ -1,0 +1,58 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/8104
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[TRTLLM-5966][feat] Helix: add full MLA support for Helix'
+description: A fused CUDA kernel (helix_postprocess_kernel) that, per (token, head)
+  block, uses one warp to compute softmax-style correction weights across cp_size
+  shards via warp shuffles, and remaining warps to pre-load partial output vectors
+  with 16-byte vectorized loads and accumulate the weighted sum into the final output
+  tensor.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#8104
+variant_key: helix_postprocess
+focus:
+  target: '`helix_postprocess_kernel<T>` (and its launcher `helixPostProcess<T>`)
+    in the new file `cpp/tensorrt_llm/kernels/helixKernels.cu`, exposed to Python
+    as `torch.ops.trtllm.helix_post_process` via `cpp/tensorrt_llm/thop/helixPostProcessOp.cpp`.
+    It fuses the Helix/ring-attention output merge: given `gathered_o` [cp_size, num_tokens,
+    num_heads*kv_lora_rank] (fp16/bf16) and `gathered_stats` [cp_size, num_tokens,
+    num_heads, 2] (fp32 max/sum pairs), it computes per-CP-rank log-sum-exp correction
+    factors in warp 0 (`warpReduceCorrectedSum`, shfl_xor / redux.sync.max reductions
+    into `smem_correction`) while the remaining warps prefetch 16-byte (float4) chunks
+    of `gathered_o`, then accumulates the corrected weighted sum in fp32 and writes
+    `output` [num_tokens, num_heads*kv_lora_rank]. One block per (token, head); software-pipelined
+    over cp_size in groups of NUM_PRE_LOAD=8; optional PDL via cudaGridDependencySynchronize
+    / cudaTriggerProgrammaticLaunchCompletion.'
+  source_baseline: The multi-op PyTorch/libtorch reference `baseline(gathered_o, gathered_stats,
+    kv_lora_rank, scale)` added in `tests/unittest/_torch/thop/parallel/test_helix_postprocess.py`,
+    which the kernel is validated against. It does the same merge as a sequence of
+    eager tensor ops (`gathered_stats[...,0].max(dim=0)`, `torch.exp`, sum over cp_size,
+    fp32 upcast of `gathered_o`, multiply by the broadcast correction, `.sum(dim=0)`,
+    cast back to the input dtype, times scale). There was no pre-PR CUDA implementation
+    of this merge for MLA - `helixKernels.cu` is a new file - so the PyTorch reference
+    is the correct BEFORE, not a strawman.
+  exclusions:
+  - 'The `helix_position_offsets` plumbing in `cpp/tensorrt_llm/kernels/mlaKernels.cu`
+    (`applyMLARopeAndAssignQKVKernelOptContext` / `invokeMLARopeContext`): only threads
+    a new int32 pointer through and swaps `position_id = local_token_idx` for an indexed
+    lookup, a functional change to an existing kernel, not a separately benchmarkable
+    optimization.'
+  - 'The `cp_allgather` helper and the `allgather` -> `_allgather` refactor in `tensorrt_llm/_torch/distributed/ops.py`
+    plus the re-exports in `tensorrt_llm/_torch/distributed/__init__.py`: NCCL collective
+    plumbing, no GPU kernel.'
+  - 'The MLA module wiring in `tensorrt_llm/_torch/modules/attention.py` (`_attn_forward_gen`,
+    `alltoall_helix` split/gather, `num_heads_tp`/`num_heads_tp_cp` renames, `mapping_o`,
+    `latent_cache_gen`, `enable_unit_test` hooks): host-side plumbing around the kernel.'
+  - 'Op registration and build glue: `cpp/tensorrt_llm/thop/CMakeLists.txt`, the `trtllm::helix_post_process`
+    fake/meta registration in `tensorrt_llm/_torch/custom_ops/cpp_custom_ops.py`,
+    and the `HelixPostProcParams` struct in `cpp/tensorrt_llm/kernels/helixKernels.h`.'
+  - 'The `scale != 1.0` post-multiply in `helix_post_process` (helixPostProcessOp.cpp):
+    a separate eager `output *= scale` outside the kernel, not part of the fused path.'
+  - 'Tests: `tests/unittest/_torch/modules/test_mla_helix.py` and the correctness/error-handling/alignment
+    cases in `tests/unittest/_torch/thop/parallel/test_helix_postprocess.py` (only
+    its `baseline` function is the reference).'
+  - 'fp16 vs bf16 instantiations (`INSTANTIATE_POST_PROC`) and the various (cp_size,
+    num_tokens, num_heads, kv_lora_rank) shapes: dtype/shape workloads of the same
+    kernel, not distinct variants.'
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,41 @@
+pr_url: https://github.com/sgl-project/sglang/pull/16273
+repo: sgl-project/sglang
+pr_title: '[Feature] Support JIT set kv cache'
+description: A CUDA kernel (store_kvcache) where each warp copies one item's key and
+  value rows into k_cache/v_cache at scatter indices, using vectorized aligned loads/stores
+  and optional split-across-warps for large rows, with optional PDL (Programmatic
+  Dependent Launch).
+source_type: pytorch
+target_type: cuda
+name: sgl-project/sglang#16273
+variant_key: store_kvcache
+focus:
+  target: 'The JIT CUDA kernel `store_kvcache` (with its `copy_impl` warp-copy helper
+    and `StoreKVCacheKernel<kElementBytes, kUsePDL>::run` launcher) in python/sglang/jit_kernel/csrc/elementwise/kvcache.cuh,
+    exposed through `store_cache()` in python/sglang/jit_kernel/kvcache.py: a warp-per-row
+    scatter that writes K and V rows into the paged K/V cache buffers at positions
+    given by `indices`.'
+  source_baseline: The pre-PR PyTorch scatter path in `KVCache.set_kv_buffer` in python/sglang/srt/mem_cache/memory_pool.py,
+    i.e. `self.k_buffer[layer][loc] = cache_k` / `self.v_buffer[layer][loc] = cache_v`,
+    including the two-stream variant that issues the V scatter on `self.alt_stream`
+    during CUDA-graph capture. Both are reproduced as `torch_compile_store_cache`
+    and `torch_streams_store_cache` in python/sglang/jit_kernel/benchmark/bench_store_cache.py.
+  exclusions:
+  - "The existing AOT kernel `set_kv_buffer_kernel` from sgl_kernel (used only as\
+    \ `sglang_aot_store_cache` reference in bench_store_cache.py) \u2014 it is a pre-existing\
+    \ kernel, not added by this PR."
+  - "The `num_split` heuristic / `get_kernel<kSplit>` dispatch \u2014 a tuning knob\
+    \ of the same kernel (a workload dimension), not a separate variant."
+  - "The PDL knob `kUsePDL` / `PDLWaitPrimary` / `PDLTriggerSecondary` \u2014 a launch\
+    \ option of the same kernel."
+  - "The qknorm changes: rename of csrc/norm.cuh to csrc/elementwise/qknorm.cuh, `_jit_norm_module`\
+    \ -> `_jit_qknorm_module` in python/sglang/jit_kernel/norm.py, and the `from flashinfer\
+    \ import rmsnorm` import fix in benchmark/bench_qknorm.py \u2014 renames/fixes,\
+    \ no kernel work."
+  - 'Plumbing in python/sglang/srt/mem_cache/memory_pool.py: `_set_kv_buffer_impl`
+    dispatch, `register_custom_op` wrapper, `row_dim`/`same_kv_dim` attributes, and
+    the import reshuffle.'
+  - '`can_use_store_cache` capability probe in kvcache.py, `is_in_ci` in benchmark/utils.py,
+    tests/test_store_cache.py, and benchmark/bench_store_cache.py harness.'
+architecture: sm80+
+task_format: 1

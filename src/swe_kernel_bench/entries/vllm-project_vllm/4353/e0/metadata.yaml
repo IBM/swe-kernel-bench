@@ -1,0 +1,43 @@
+pr_url: https://github.com/vllm-project/vllm/pull/4353
+repo: vllm-project/vllm
+pr_title: '[Kernel] Use flashinfer for decoding'
+description: A CUDA kernel that reshapes key/value token tensors and writes them into
+  a paged KV cache using a slot_mapping index, with layout [num_blocks, block_size,
+  num_heads, head_size] matching flashinfer's expected format.
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#4353
+variant_key: reshape_and_cache_flash
+focus:
+  target: "`vllm::reshape_and_cache_flash_kernel` and its launcher `reshape_and_cache_flash`\
+    \ in csrc/cache_kernels.cu \u2014 scatters per-token key/value tensors [num_tokens,\
+    \ num_heads, head_size] into a paged NHD-layout KV cache [num_blocks, block_size,\
+    \ num_heads, head_size] using slot_mapping, skipping negative (padded) slots."
+  source_baseline: "The PyTorch reference this kernel is validated against in tests/kernels/test_cache.py::test_reshape_and_cache_flash\
+    \ \u2014 the per-token Python loop that computes block_idx = slot_mapping // block_size\
+    \ and block_offset = slot_mapping % block_size and does `cloned_key_cache[block_idx,\
+    \ block_offset, :, :] = key[i]` / same for value. Note the pre-PR `reshape_and_cache_kernel`\
+    \ in the same file is NOT the baseline: it targets a different cache layout ([num_blocks,\
+    \ num_heads, head_size/x, block_size, x] for keys and [num_blocks, num_heads,\
+    \ head_size, block_size] for values) and carries fp8 conversion, so it is not\
+    \ a drop-in before/after for this NHD-layout op. KV cache tensors for the new\
+    \ layout come from `create_kv_caches_with_random_flash` in vllm/utils.py."
+  exclusions:
+  - "vllm/attention/backends/flashinfer.py (`FlashInferBackend`, `FlashInferMetadata`,\
+    \ `FlashInferImpl.forward`) \u2014 a backend that calls the external flashinfer\
+    \ library's `BatchDecodeWithPagedKVCacheWrapper.begin_forward`/`forward`; no kernel\
+    \ is authored in this PR, so there is nothing to extract."
+  - "The pre-existing `reshape_and_cache` / `reshape_and_cache_kernel` path in csrc/cache_kernels.cu\
+    \ \u2014 untouched by this PR and a different cache layout."
+  - 'Plumbing: `reshape_and_cache_flash` bindings in csrc/pybind.cpp, csrc/cache.h,
+    and the wrapper in vllm/_custom_ops.py.'
+  - "`create_kv_caches_with_random_flash` and the `get_kv_cache_torch_dtype` refactor\
+    \ in vllm/utils.py \u2014 test fixtures/helpers, not an optimization."
+  - "vllm/worker/model_runner.py FlashInfer metadata construction (paged_kv_indptr/indices/last_page_len,\
+    \ workspace buffer) \u2014 host-side metadata plumbing."
+  - "vllm/attention/selector.py `_Backend.FLASHINFER`, vllm/config.py `get_num_attention_heads`,\
+    \ vllm/attention/backends/abstract.py, vllm/sequence.py docstring \u2014 plumbing/docs."
+  - "Tests: tests/kernels/test_cache.py, tests/kernels/conftest.py, tests/basic_correctness/*,\
+    \ tests/distributed/* \u2014 correctness tests only."
+architecture: sm80+
+task_format: 1

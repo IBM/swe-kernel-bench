@@ -1,0 +1,50 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/8960
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[None][perf] Add custom indexer k cache scatter op'
+description: Custom CUDA kernel that scatters quantized FP8 K values (128 bytes/token)
+  and 4-byte scales into a possibly-non-contiguous 4D k_cache pool, using per-token
+  slot mappings and stride-based address computation, with vectorized 4-byte writes
+  per thread.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#8960
+variant_key: indexer_k_cache_scatter
+focus:
+  target: '`indexerKCacheScatterUnifiedKernel` (and its launcher `invokeIndexerKCacheScatter`)
+    in cpp/tensorrt_llm/kernels/indexerKCacheScatter.cu, declared in cpp/tensorrt_llm/kernels/IndexerKCacheScatter.h.
+    One block of 32 threads per token scatters 128 bytes of FP8 K data plus a 4-byte
+    per-token scale into the DeepSeek-V3.2 sparse-attention indexer K-cache pool,
+    using the device helper `flatIndexToMemoryOffset` to unravel each flat slot index
+    into a strided (possibly non-contiguous) 4D cache offset, with 4-byte vectorized
+    (uint32) loads/stores.'
+  source_baseline: 'The pre-PR PyTorch scatter path inside `Indexer._update_k_cache`
+    in tensorrt_llm/_torch/attention_backend/sparse/dsa.py, which this PR deletes:
+    it built `byte_offsets = torch.arange(head_dim)`, formed `scatter_indices_fp8
+    = flat_indices_fp8.unsqueeze(1) + byte_offsets`, ran them through the module-level
+    `_unravel_indices` helper to produce a 4-tuple of index tensors, and did `k_cache[scatter_indices_fp8]
+    = k_fp8_bytes`, then repeated the same construction for the scale bytes. The same
+    reference is reproduced verbatim (local `_unravel_indices` + two advanced-indexing
+    assignments) as ''Path 2: Python Reference'' in the new `test_indexer_k_cache_scatter_custom_op`
+    test in tests/unittest/_torch/attention/sparse/test_dsa_indexer.py, and is the
+    correct BEFORE. The baseline is a high-level PyTorch indexing implementation,
+    not an existing hand-written kernel.'
+  exclusions:
+  - "The torch custom-op wrapper `indexer_k_cache_scatter_op` and its TORCH_LIBRARY\
+    \ registration in cpp/tensorrt_llm/thop/IndexerKCacheScatterOp.cpp \u2014 argument\
+    \ validation/plumbing for this one kernel, not a separate optimization."
+  - "The `IndexerKCacheScatterOp.cpp` entry added to cpp/tensorrt_llm/thop/CMakeLists.txt\
+    \ \u2014 build plumbing."
+  - "The call-site replacement in `Indexer._update_k_cache` in tensorrt_llm/_torch/attention_backend/sparse/dsa.py\
+    \ \u2014 it only swaps the deleted PyTorch scatter for the op call; keep the deleted\
+    \ code as the baseline, not as an additional variant."
+  - "The new test `test_indexer_k_cache_scatter_custom_op` in tests/unittest/_torch/attention/sparse/test_dsa_indexer.py\
+    \ \u2014 mine it for the reference implementation and shapes only; do not benchmark\
+    \ the test harness, cache manager setup, or its print/torch.equal validation."
+  - "Test-only cleanups in tests/unittest/_torch/attention/sparse/test_dsa_indexer.py:\
+    \ replacing `getSMVersion() < 90` skipifs with `skip_pre_hopper` and dropping\
+    \ `max_attention_window` from `KvCacheConfig` \u2014 unrelated test hygiene."
+  - "FP8 quantization itself (`fp8_utils.fp8_quantize_1x128_sf_transpose`) and the\
+    \ `_gather_k_cache_for_chunk` read path \u2014 untouched by this PR and outside\
+    \ the scatter being optimized."
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,53 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29512
+repo: vllm-project/vllm
+pr_title: '[Perf][Kernels] Vectorize `csrc/activations_kernels.cu`'
+description: 'The same kernels rewritten with a 128-bit vectorized fast path: pointers
+  are checked for 16-byte (and 8-byte for the interleaved int2 output) alignment,
+  then elements are loaded as int4 vectors, the activation/gating math is applied
+  over VEC_SIZE = 16/sizeof(scalar_t) elements in an unrolled inner loop, and results
+  are written back as vector stores, with a scalar tail loop for the remainder and
+  a scalar fallback for unaligned or small-d cases; swigluoai also simplifies the
+  clamp math to fminf/fmaxf.'
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#29512 (act_and_mul_vectorized)
+variant_key: act_and_mul_vectorized
+focus:
+  target: The 128-bit (`int4`) vectorized fast path added to the gated-activation
+    kernel template `vllm::act_and_mul_kernel` in `csrc/activation_kernels.cu`, which
+    backs the `silu_and_mul`, `mul_and_silu`, `gelu_and_mul` and `gelu_tanh_and_mul`
+    ops (launched via the `LAUNCH_ACTIVATION_GATE_KERNEL` macro). Each thread loads
+    one `int4` from the gate half (`x_ptr`) and one from the up half (`y_ptr`), applies
+    `compute<scalar_t, ACT_FN, act_first>` over the `VEC_SIZE = 16 / sizeof(scalar_t)`
+    lanes, and writes one `int4` to `out_ptr`, plus a scalar cleanup loop for the
+    `d % VEC_SIZE` tail.
+  source_baseline: "The pre-PR body of this same CUDA kernel, `vllm::act_and_mul_kernel`\
+    \ in `csrc/activation_kernels.cu`: an already-hand-written scalar grid-stride\
+    \ loop `for (int64_t idx = threadIdx.x; idx < d; idx += blockDim.x)` doing two\
+    \ `VLLM_LDG` scalar loads of `input[token_idx*2*d + idx]` and `input[token_idx*2*d\
+    \ + d + idx]` and one scalar store per element. The baseline is this existing\
+    \ scalar CUDA kernel, NOT a PyTorch reference \u2014 do not benchmark against\
+    \ a `torch` eager `F.silu(x) * y` strawman, since the point of the PR is scalar-vs-vectorized\
+    \ loads in the custom kernel. The kernel is still reachable post-PR as the `else`\
+    \ branch (unaligned pointers or `d < VEC_SIZE`), so the before/after can be obtained\
+    \ on identical inputs by forcing the scalar path."
+  exclusions:
+  - "`vllm::swigluoai_and_mul_kernel` and its `swigluoai_and_mul` device function\
+    \ rewrite \u2014 a separate variant (interleaved gate/up layout, int4 load + int2\
+    \ store)."
+  - "`vllm::act_and_mul_kernel_with_param` (the `fatrelu_and_mul` path): the same\
+    \ vectorization pattern applied to a parameterized activation \u2014 a micro-variation\
+    \ of this variant, not separately benchmarkable."
+  - "`vllm::activation_kernel` (the `gelu_new` / `gelu_fast` / `gelu_quick` elementwise\
+    \ path): same int4 vectorization pattern with one input stream instead of two\
+    \ \u2014 a micro-variation, not a distinct optimization."
+  - "The `is_16byte_aligned` helper and the `aligned && d >= VEC_SIZE` guard \u2014\
+    \ plumbing that selects the fast path, not its own optimization."
+  - 'Launch plumbing left untouched: the `LAUNCH_ACTIVATION_GATE_KERNEL`, `LAUNCH_ACTIVATION_GATE_KERNEL_WITH_PARAM`,
+    `LAUNCH_SIGLUOAI_AND_MUL` and `LAUNCH_ACTIVATION_KERNEL` macros and the `silu_and_mul`
+    / `gelu_and_mul` / etc. host wrappers.'
+  - "The shrunk sweep ranges (`batch_size_range`, `seq_len_range`) in `benchmarks/kernels/benchmark_activation.py`\
+    \ \u2014 benchmark-harness config, not a kernel change."
+architecture: sm80+
+task_format: 1

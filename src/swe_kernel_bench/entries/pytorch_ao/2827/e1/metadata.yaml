@@ -1,0 +1,47 @@
+pr_url: https://github.com/pytorch/ao/pull/2827
+repo: pytorch/ao
+pr_title: '[fp8 blockwise] load 2d chunks for groupwise quant to enable coalesced
+  gmem accesses'
+description: The same Triton kernels rewritten to load 2D chunks of (NUM_GROUPS x
+  BLOCK_SIZE) or (BLOCK_SIZE x NUM_GROUPS), computing per-group amax/scale via axis-wise
+  reductions and storing vectors of reciprocal scales, with grid adjusted by NUM_GROUPS
+  and autotune configs sweeping NUM_GROUPS/num_warps/num_stages to obtain coalesced
+  gmem accesses.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: pytorch/ao#2827 (fp8_blockwise_act_quant_rhs)
+variant_key: fp8_blockwise_act_quant_rhs
+focus:
+  target: '`fp8_blockwise_act_quant_rhs_kernel` (and its launcher `fp8_blockwise_act_quant_rhs`)
+    in torchao/prototype/blockwise_fp8_training/kernels.py, post-PR version: each
+    program loads a 2D (BLOCK_SIZE x NUM_GROUPS) chunk of the row-major input, computes
+    a per-column amax via `tl.max(tl.abs(x), axis=0)` to produce NUM_GROUPS scales
+    of shape (1, NUM_GROUPS), stores the fp8 output column-major, and writes scales
+    at `pid_m * s_stride_dim_0 + k_offs[None, :] * s_stride_dim_1`. Grid becomes (cdiv(M,
+    BLOCK_SIZE), cdiv(K, NUM_GROUPS)). This is fp8 e4m3 quantization with 128x1 (column-wise)
+    scaling groups for the GEMM RHS operand.'
+  source_baseline: "The pre-PR version of this same Triton kernel at base commit a8db3a65\
+    \ (torchao/prototype/blockwise_fp8_training/kernels.py): it used `k_offs = pid_k`\
+    \ to load a skinny (BLOCK_SIZE x 1) column strip with one program per column,\
+    \ reduced with a scalar `tl.max(tl.abs(x))`, and stored a single scale at `pid_m\
+    \ * s_stride_dim_0 + pid_k * s_stride_dim_1` over grid (cdiv(M, BLOCK_SIZE), K).\
+    \ The BEFORE is an existing hand-written Triton kernel, NOT a PyTorch strawman\
+    \ \u2014 do not benchmark against `torch_blockwise_scale_act_quant_rhs`, which\
+    \ is a deliberately slow per-column Python-loop reference used only by test_triton_quantize_fp8_act_quant_rhs\
+    \ for correctness."
+  exclusions:
+  - "`fp8_blockwise_act_quant_lhs_kernel` \u2014 the row-wise (1x128) sibling variant."
+  - "`fp8_blockwise_act_quant_transposed_lhs_kernel` \u2014 already loaded a 2D tile\
+    \ pre-PR; this PR only renames its SCALE_BLOCK_SIZE/BLOCK_SIZE_K params and edits\
+    \ comments."
+  - "The `quant_kernel_configs_with_groups` autotune config list \u2014 shared autotune\
+    \ plumbing, not a variant."
+  - "`triton_fp8_gemm_1x128_128x128_kernel` and `triton_fp8_gemm_1x128_128x1_kernel`\
+    \ \u2014 untouched GEMM kernels."
+  - "`fp8_blockwise_weight_quant_rhs_kernel` and `fp8_blockwise_weight_quant_transposed_rhs_kernel`\
+    \ \u2014 untouched weight-quant kernels."
+  - "benchmarks/prototype/blockwise_fp8_training/bench_linear_fwd_bwd.py \u2014 formatting-only\
+    \ churn."
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,47 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29512
+repo: vllm-project/vllm
+pr_title: '[Perf][Kernels] Vectorize `csrc/activations_kernels.cu`'
+description: 'The same kernels rewritten with a 128-bit vectorized fast path: pointers
+  are checked for 16-byte (and 8-byte for the interleaved int2 output) alignment,
+  then elements are loaded as int4 vectors, the activation/gating math is applied
+  over VEC_SIZE = 16/sizeof(scalar_t) elements in an unrolled inner loop, and results
+  are written back as vector stores, with a scalar tail loop for the remainder and
+  a scalar fallback for unaligned or small-d cases; swigluoai also simplifies the
+  clamp math to fminf/fmaxf.'
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#29512 (swigluoai_and_mul_vectorized)
+variant_key: swigluoai_and_mul_vectorized
+focus:
+  target: The vectorized fast path added to `vllm::swigluoai_and_mul_kernel` in `csrc/activation_kernels.cu`
+    (op `swigluoai_and_mul`, launched via `LAUNCH_SIGLUOAI_AND_MUL`). Because gate
+    and up are *interleaved* (`[gate0, up0, gate1, up1, ...]`), each thread does one
+    128-bit `int4` load covering `PAIRS = VEC_SIZE / 2` gate/up pairs and one 64-bit
+    `int2` store of `PAIRS` outputs, with a scalar tail loop. Includes the rewritten
+    `vllm::swigluoai_and_mul` device function, which replaces the branchy clamps with
+    `fminf` / `fmaxf` and folds `(up + 1) * gate * sigmoid(gate * alpha)` into a single
+    division.
+  source_baseline: "The pre-PR body of this same CUDA kernel, `vllm::swigluoai_and_mul_kernel`\
+    \ in `csrc/activation_kernels.cu`, which carried an explicit `// TODO: Vectorize\
+    \ loads and stores.`: a scalar grid-stride loop issuing two strided `VLLM_LDG`\
+    \ loads per element at `input[token_idx*2*d + 2*idx]` and `+ 2*idx + 1` and one\
+    \ scalar store, together with the old `swigluoai_and_mul` device function using\
+    \ ternary clamps and a separate `sigmoid_val`/`glu` computation. The baseline\
+    \ is this existing scalar CUDA kernel, NOT a PyTorch strawman \u2014 a slicing-based\
+    \ `x[..., ::2]` eager reference would misrepresent the before."
+  exclusions:
+  - "`vllm::act_and_mul_kernel` (the `silu_and_mul` / `gelu_and_mul` non-interleaved\
+    \ gated path) \u2014 a separate variant."
+  - "`vllm::act_and_mul_kernel_with_param` (`fatrelu_and_mul`) \u2014 covered as a\
+    \ micro-variation of the other variant."
+  - "`vllm::activation_kernel` (`gelu_new` / `gelu_fast` / `gelu_quick`) \u2014 covered\
+    \ as a micro-variation of the other variant."
+  - "The `is_16byte_aligned` helper plus the 8-byte output-alignment check and `d\
+    \ >= PAIRS` guard \u2014 fast-path selection plumbing."
+  - "The `LAUNCH_SIGLUOAI_AND_MUL` macro and the `swigluoai_and_mul` host wrapper\
+    \ \u2014 unchanged launch plumbing."
+  - "The shrunk sweep ranges in `benchmarks/kernels/benchmark_activation.py` \u2014\
+    \ harness config, not a kernel change."
+architecture: sm80+
+task_format: 1

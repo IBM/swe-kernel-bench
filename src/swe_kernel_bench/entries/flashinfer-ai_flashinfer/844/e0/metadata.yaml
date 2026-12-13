@@ -1,0 +1,57 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/844
+repo: flashinfer-ai/flashinfer
+pr_title: 'perf: MLA decode kernel implemented by CuTe targeted to SM80'
+description: A CuTe-based MLA (Multi-head Latent Attention) paged-KV decode kernel
+  targeting SM80 that uses tensor cores with asymmetric warp configuration (4 warps
+  for attention, 8 warps for output MMA) to handle 64 heads of fp32 output within
+  register file limits.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#844
+variant_key: decode_mla_cute_sm80
+focus:
+  target: "`BatchDecodeWithPagedKVCacheKernelMlaCuteSM80` in include/flashinfer/attention/decode_mla_cute_sm80.cuh\
+    \ \u2014 a new CuTe/tensor-core MLA (multi-head latent attention) paged-KV decode\
+    \ kernel for SM80, using an asymmetric warp schedule (4 warps for the QK^T att\
+    \ MMA via SM80_16x8x16_F32F16F16F32_TN, 2 warps/lanes for the online-softmax rescale\
+    \ phase, all 8 warps for the PV output MMA via SM80_16x8x8_F32F16F16F32_TN, 4\
+    \ warps for the cp.async paged-KV data load), 2-stage smem pipelining, swizzled\
+    \ smem layouts for q_nope/q_pe/ckv/kpe, f32 register accumulators for the output,\
+    \ and fp16 in/out. Includes its host dispatch `BatchDecodeWithPagedKVCacheDispatchedMlaCuteSM80`\
+    \ and launch-spec helper `LaunchSpecForDecodeKernelMlaCuteSM80` in the same header,\
+    \ driven by csrc/batch_decode_mla_cute_sm80.cu. QO_TILE_LEN is 64 on SM80 (128\
+    \ on SM90+)."
+  source_baseline: "The pre-PR CUDA-core MLA decode kernel `BatchDecodeWithPagedKVCacheKernelMLA`\
+    \ in include/flashinfer/attention/decode.cuh (dispatched via csrc/batch_decode_mla_plan.cu\
+    \ / batch_decode_mla_run.cu, still the fallback when `use_tensor_cores=False`).\
+    \ This baseline is an ALREADY-OPTIMIZED hand-written vectorized CUDA-core kernel,\
+    \ NOT a naive reference \u2014 do not substitute a PyTorch strawman for it. Both\
+    \ paths compute the same op and are selected by the same `BatchDecodeMlaWithPagedKVCacheWrapper`,\
+    \ so they are directly A/B benchmarkable on identical inputs (fp16 q_nope/q_pe,\
+    \ paged ckv/kpe cache, num_qo_heads a multiple of 64). The PyTorch `torch.matmul`/`softmax`\
+    \ MLA computation in tests/test_mla_decode_kernel.py is a correctness reference\
+    \ only, not the performance baseline."
+  exclusions:
+  - "JIT/dispatch plumbing in flashinfer/jit/attention.py: the `use_tensor_cores`\
+    \ flag, arch/dtype gating that picks `arc = \"sm80\"` vs `\"cuda_core\"`, the\
+    \ `qo_tile_len` selection, the `get_batch_decode_mla_uri` signature change, and\
+    \ the per-arc source-file list \u2014 selection logic around the one kernel, not\
+    \ a separate optimization."
+  - 'Python wrapper plumbing in flashinfer/decode.py: the `use_tensor_cores` constructor
+    arg, the `use_tensor_cores` property, and the extra `plan()` arguments.'
+  - "The `qo_tile_len` template parameter added to csrc/batch_decode_mla_config.jinja\
+    \ \u2014 config plumbing."
+  - "`BatchDecodeWithPagedKVCacheWorkEstimationDispatchedMlaCuteSM80` and the forward\
+    \ declarations in include/flashinfer/attention/scheduler.cuh \u2014 host-side\
+    \ split-KV work estimation / launcher for this same kernel (including the `num_blocks_per_sm\
+    \ = 1` workaround for cudaOccupancyMaxActiveBlocksPerMultiprocessor returning\
+    \ 0), not an independently benchmarkable kernel."
+  - "The `use_tensor_cores=True` change and whitespace edit in tests/test_mla_decode_kernel.py\
+    \ \u2014 test-only."
+  - "The `LayoutAtt` smem padding (`Stride<Int<k_kv_tile_len + 2>, _1>`) added to\
+    \ avoid smem bank conflicts, and the QO_TILE_LEN 64-vs-128 split \u2014 micro-variations/tuning\
+    \ of this same kernel, not separate variants."
+  - "The `VariableLengthMergeStates` call in the split-KV branch of the dispatch \u2014\
+    \ a pre-existing cascade helper reused unchanged."
+architecture: sm80+
+task_format: 1

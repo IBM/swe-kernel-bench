@@ -1,0 +1,47 @@
+pr_url: https://github.com/sgl-project/sglang/pull/26733
+repo: sgl-project/sglang
+pr_title: Nemotron perf changes
+description: A vectorized CUDA elementwise kernel computing y = max(0, x)^2 (ReLU2
+  / squared ReLU) with PDL support, dispatched via a templated ActivationKernel class
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#26733 (grouped_gated_rmsnorm)
+variant_key: grouped_gated_rmsnorm
+focus:
+  target: 'Enabling the fused Triton gated RMSNorm for Mamba2 with num_groups > 1:
+    `MambaRMSNormGated.forward_cuda` in python/sglang/srt/layers/attention/mamba/mixer2_rms_norm_gated.py
+    now relaxes its guard from `((self.n_groups % self.tp_size) != 0) or self.n_groups
+    != 1` to `(self.n_groups % self.tp_size) != 0` and passes `group_size=self.group_size`
+    into `rms_norm_gated` -> `_layer_norm_fwd` -> `_layer_norm_fwd_1pass_kernel` in
+    python/sglang/srt/layers/attention/mamba/../fla/layernorm_gated.py, so the multi-group
+    case runs the single fused kernel (grid (cdiv(M, rows_per_block), ngroups)) instead
+    of falling back.'
+  source_baseline: "The pre-PR fallback for n_groups > 1: `MambaRMSNormGated.forward_native`\
+    \ in the same file (mixer2_rms_norm_gated.py), which for the grouped case does\
+    \ the ~10 separate elementwise/reduction PyTorch ops \u2014 `x * F.silu(gate.to(float32))`,\
+    \ `x.view(*prefix, group_count, group_size)`, `x_grouped.pow(2).mean(-1, keepdim=True)`,\
+    \ `torch.rsqrt(var + eps)`, reshape, and `self.weight * x.to(input_dtype)`. The\
+    \ AFTER is an existing hand-written Triton kernel (`_layer_norm_fwd_1pass_kernel`\
+    \ already existed and already supported `group_size`/ngroups); this PR's change\
+    \ is routing the grouped case to it, so the baseline is the eager fallback, not\
+    \ a newly written kernel."
+  exclusions:
+  - "The `relu2` unary CUDA activation kernel (`act_kernel` in jit_kernel/csrc/elementwise/activation.cuh)\
+    \ \u2014 a separate variant."
+  - "The router GEMM dtype change in nemotron_h.py `_forward_core_normal` \u2014 a\
+    \ separate variant."
+  - "The `USE_GDC` / `tl.extra.cuda.gdc_wait()` / `gdc_launch_dependents()` / `launch_pdl`\
+    \ PDL additions inside `_layer_norm_fwd_1pass_kernel` and its launcher \u2014\
+    \ a cross-kernel launch-config tweak whose benefit is inter-kernel overlap, not\
+    \ measurable on this kernel alone."
+  - "The same PDL/GDC additions to `_causal_conv1d_update_kernel` (causal_conv1d_triton.py)\
+    \ and `_selective_scan_update_kernel` (mamba_ssm.py) \u2014 launch-config only,\
+    \ no algorithmic change."
+  - "Fusing routed_scaling_factor into the MoE runner (`output.mul_(...)` in modelopt_quant.py\
+    \ / unquant.py) \u2014 plumbing."
+  - "Removing the out_proj memcpy in mamba.py `MambaMixer2.forward` / hybrid_linear_attn_backend.py\
+    \ \u2014 a copy elimination via refactor."
+  - "MoE runner backend default selection refactor in arg_groups/nemotron_h_hook.py\
+    \ \u2014 config plumbing."
+architecture: sm80+
+task_format: 1

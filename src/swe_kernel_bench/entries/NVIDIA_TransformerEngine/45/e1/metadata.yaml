@@ -1,0 +1,44 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/45
+repo: NVIDIA/TransformerEngine
+pr_title: Add RMSNorm
+description: Tuned and general CUDA kernels for RMSNorm forward (computing rsigma
+  and y = x * rsigma * gamma) and backward (computing dx and dgamma), supporting FP32/BF16/FP16/FP8
+  with hidden sizes 128/512/768/1024/2048/4096/8192.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TransformerEngine#45 (rmsnorm_bwd)
+variant_key: rmsnorm_bwd
+focus:
+  target: 'The RMSNorm backward CUDA path added by this PR: `rmsnorm_bwd_tuned_kernel`
+    and `rmsnorm_bwd_general_kernel` in transformer_engine/common/rmsnorm/rmsnorm_bwd_kernels.cuh,
+    together with their second-phase reductions `rmsnorm_bwd_finalize_tuned_kernel`/`rmsnorm_bwd_finalize_general_kernel`
+    in the same file, instantiated by `launch_tuned_`/`launch_general_` in transformer_engine/common/rmsnorm/rmsnorm_bwd_semi_cuda_kernel.cu
+    and dispatched through `rmsnorm_bwd` / `get_bwd_launcher` in rmsnorm_api.cpp.
+    Given dz, x, rsigma and gamma it produces dx = rsigma*(dy - mean(dy*y)*y) and
+    dgamma = sum_rows(dz*y).'
+  source_baseline: 'RMSNorm backward did not exist in the repo before this PR, so
+    the BEFORE is a high-level reference for the same gradients, not an existing fast
+    kernel. Use the PR''s own CPU reference in tests/cpp/operator/test_rmsnorm.cu
+    (`compute_ref_backward`, which accumulates dgamma = sum(dz*x*rsigma) and dx from
+    the mean(dy*y) term) or the equivalent PyTorch autograd of x * rsqrt(x.pow(2).mean(-1,
+    keepdim=True) + eps) * gamma. Do NOT use the existing LayerNorm backward kernel
+    as the baseline: RMSNorm backward has no dbeta and no mean-subtraction term, and
+    LayerNorm backward is already a fast fused kernel.'
+  exclusions:
+  - "The RMSNorm forward path \u2014 sibling variant (`rmsnorm_fwd_tuned_kernel`/`rmsnorm_fwd_general_kernel`)."
+  - 'Treating `rmsnorm_bwd_finalize_tuned_kernel`/`rmsnorm_bwd_finalize_general_kernel`
+    as their own variant: `launch_tuned_`/`launch_general_` always launch the finalize
+    kernel right after the main kernel to reduce dgamma_part, so the two launches
+    are one backward implementation.'
+  - 'The tuned-vs-general split inside the backward path: `get_bwd_launcher` picks
+    one automatically by hidden size and batch size, so they are workloads of one
+    kernel, not separate variants.'
+  - "Moving REGISTER_FWD_*/REGISTER_BWD_* macros out of transformer_engine/common/utils.cuh\
+    \ into ln_fwd_cuda_kernel.cu and ln_bwd_semi_cuda_kernel.cu \u2014 a pure code-motion\
+    \ refactor."
+  - 'Plumbing and registration: include/transformer_engine/rmsnorm.h, rmsnorm.h registries,
+    rmsnorm_kernel_traits.h, CMakeLists.txt.'
+  - "tests/cpp/operator/test_rmsnorm.cu \u2014 tests, only useful as the correctness\
+    \ reference."
+architecture: sm70+
+task_format: 1

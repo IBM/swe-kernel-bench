@@ -1,0 +1,44 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/1112
+repo: linkedin/Liger-Kernel
+pr_title: Optimize Group norm forward kernel
+description: The post-PR Triton group_norm forward kernel normalizes and applies affine
+  parameters in a single flat loop over all elements of the group's hidden dimension
+  (channels_per_group * hidden_size), computing per-element channel indices to gather
+  the appropriate W/B values, reducing loop overhead and improving memory access/vectorization
+  for the same numerical output.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: linkedin/Liger-Kernel#1112
+variant_key: group_norm_forward_flat_affine_loop
+focus:
+  target: The normalize/affine stage of `_group_norm_forward_kernel` in src/liger_kernel/ops/group_norm.py
+    (driven by `group_norm_forward` / `LigerGroupNormFunction.forward` in the same
+    file). After the PR it is a single flat `tl.range(0, hidden_size, BLOCK_SIZE)`
+    loop over the whole group's hidden extent, deriving each element's channel with
+    `local_channel = hidden_size_offsets // hidden_size_per_channel` and gathering
+    `W`/`B` per element via masked `tl.load`.
+  source_baseline: "The pre-PR version of this very same Triton kernel (`_group_norm_forward_kernel`\
+    \ at base commit 5057ca8799f2ad2d7e36a1c1440a68f4f037f27b), which used a nested\
+    \ loop: an outer `tl.range(group_idx * channels_per_group, (group_idx + 1) * channels_per_group)`\
+    \ over channels with one scalar `W`/`B` load each, and an inner `tl.range(0, hidden_size_per_channel,\
+    \ BLOCK_SIZE)` loop over that channel's contiguous slice. The baseline is therefore\
+    \ an already-fast hand-written Triton kernel, NOT a PyTorch strawman \u2014 do\
+    \ not substitute `torch.nn.functional.group_norm` or `torch.nn.GroupNorm` as the\
+    \ BEFORE. (`torch.nn.GroupNorm`, used by test/transformers/test_group_norm.py\
+    \ and benchmark/scripts/benchmark_group_norm.py, is only the correctness reference\
+    \ for the output values.)"
+  exclusions:
+  - "The mean/variance/rstd reduction loop at the top of `_group_norm_forward_kernel`\
+    \ \u2014 byte-identical before and after the PR."
+  - "`_group_norm_backward_kernel`, `group_norm_backward`, and `LigerGroupNormFunction.backward`\
+    \ in src/liger_kernel/ops/group_norm.py \u2014 untouched by this PR."
+  - "The `BLOCK_SIZE` / `MAX_FUSED_SIZE` launch configuration and the `rsqrt` import\
+    \ dispatch in src/liger_kernel/ops/group_norm.py \u2014 unchanged plumbing, and\
+    \ block-size choice is a workload knob, not a separate variant."
+  - "benchmark/data/all_benchmark_data.csv \u2014 the bulk of the diff is just regenerated\
+    \ `group_norm` benchmark rows, not a code change."
+  - "src/liger_kernel/transformers/group_norm.py (`LigerGroupNorm` module wrapper)\
+    \ and test/transformers/test_group_norm.py \u2014 wrapper/tests only."
+architecture: sm70+
+task_format: 1

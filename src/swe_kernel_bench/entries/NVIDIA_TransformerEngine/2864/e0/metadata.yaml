@@ -1,0 +1,58 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/2864
+repo: NVIDIA/TransformerEngine
+pr_title: Bias Prob Scaling for GroupedLinear and Fused MOE Layers
+description: A fused Triton kernel that, for grouped/MoE workloads, computes dbias[g]
+  = sum_i(dy[i] * scales[i]) and dscales[i] = dot(dy[i], bias[g]) in a single pass,
+  using device-side group offsets, row-split parallelism, and atomic accumulation.
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TransformerEngine#2864
+variant_key: grouped_dbias_dscales
+focus:
+  target: '`_grouped_dbias_dscales_kernel` in transformer_engine/common/triton/grouped_dbias_dscales.py,
+    launched through the wrapper `_compute_grouped_dbias_dscales` in transformer_engine/pytorch/triton/grouped_dbias_dscales.py.
+    One fused Triton kernel that, for grouped/MoE FC2 with per-token scaled bias,
+    computes both reductions over the same loaded dy tile: dbias[g, j] = sum_{i in
+    group g} dy[i, j] * scales[i] (accumulated in registers, one fp32 atomic_add per
+    CTA at the end) and dscales[i] = sum_j dy[i, j] * bias[g(i), j] (fp32 atomic_add
+    per column tile). Group boundaries are read on-device from an `offsets` tensor,
+    row tiles are split N_ROW_SPLITS=4 ways with a dynamic loop bound, so there is
+    no host-device sync and no wasted iterations for small groups.'
+  source_baseline: "The pre-PR PyTorch elementwise/reduction path for these gradients,\
+    \ which still exists in the same files for the non-scaled-bias case: in `GroupedLinear.fuser_backward`\
+    \ (transformer_engine/pytorch/ops/basic/grouped_linear.py) dbias was `[dy_s.reshape(-1,\
+    \ dy_s.size(-1)).sum(dim=0) for dy_s in torch.split(grad_output, split_sizes_int)]`,\
+    \ i.e. a Python loop of per-group `torch.split` + `sum(dim=0)` reductions, with\
+    \ the scaled variant requiring an extra `dy * scales` multiply and a separate\
+    \ `(dy * bias).sum(-1)` reduction for dscales. The natural BEFORE is therefore\
+    \ that unfused PyTorch formulation (split + weighted sum for dbias, plus a separate\
+    \ row-wise dot for dscales) over the same (total_tokens, hidden) dy, per-token\
+    \ scales and (num_groups, hidden) bias. NOTE: the baseline is high-level PyTorch,\
+    \ not an existing hand-written kernel \u2014 the MXFP8-only `tex.bgrad_group_quantize`\
+    \ C++ path computes plain unscaled dbias fused into quantization and is NOT the\
+    \ baseline for this math (it cannot produce dscales or scale-weighted dbias, and\
+    \ the PR skips it whenever scale_bias is on)."
+  exclusions:
+  - "`GroupedLinear.__init__`/docstring plumbing for the new `scale_bias` flag and\
+    \ `num_extra_inputs = 2` in transformer_engine/pytorch/ops/basic/grouped_linear.py\
+    \ \u2014 plumbing."
+  - "The `_get_bias_tensors` helper and the `torch.stack(...)`/`offsets` cumsum setup\
+    \ that prepare kernel arguments \u2014 argument marshalling, not a separate optimization."
+  - "The forward-pass `out_splits[i].add_(bs[i].unsqueeze(0) * scales_splits[i].unsqueeze(-1))`\
+    \ loop in `GroupedLinear.fuser_forward` \u2014 an explicitly temporary PyTorch\
+    \ fallback (marked `TODO: Need to use GroupedBiasAdd kernel here`), no new kernel."
+  - "Passing `fc2_scales_tensor` as `prob_tensor` into the pre-existing cuDNN grouped-GEMM\
+    \ kwargs in transformer_engine/pytorch/ops/fused/forward_grouped_mlp.py \u2014\
+    \ reuse of an existing kernel argument."
+  - "The `prob_tensor`/`dprob_tensor` -> `scales_tensor`/`dscales_tensor` renames\
+    \ and the reordering of the `fc2_bias_grads` block in transformer_engine/pytorch/ops/fused/backward_grouped_mlp.py\
+    \ \u2014 refactor; the accumulate-into-`dscales` call there is the same kernel,\
+    \ not a second variant."
+  - "The `tex.bgrad_group_quantize` / `tex.group_quantize` branches in backward_grouped_mlp.py\
+    \ \u2014 pre-existing kernels merely gated off when scale_bias is enabled."
+  - "Test changes in tests/pytorch/test_fusible_ops.py (removed MXFP8 bias skip, reference\
+    \ `fc2_bs_ref * probs`, `fc2_extra` args, import reorder) \u2014 tests only."
+  - "BLOCK_M/BLOCK_H/N_ROW_SPLITS/num_warps constants in the wrapper \u2014 tuning\
+    \ knobs of this one kernel, i.e. workloads rather than variants."
+architecture: sm80+
+task_format: 1

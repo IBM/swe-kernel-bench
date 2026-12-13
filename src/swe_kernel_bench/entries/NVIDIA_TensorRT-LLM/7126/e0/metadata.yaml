@@ -1,0 +1,48 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/7126
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[None][perf] Accelerate global scale calculations for deepEP fp4 combine'
+description: CUDA kernel `computePerTokenGlobalScaleForFP4QuantizationKernel` that
+  computes per-token global FP4 scale (448*6 / max_abs) over the last dim of a 2D/3D
+  fp16/bf16 input, using float4 vectorized loads and block-level max reduction, with
+  optional tokensPerBatch masking.
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#7126
+variant_key: per_token_fp4_global_scale
+focus:
+  target: "`computePerTokenGlobalScaleForFP4QuantizationKernel<T>` and its launcher\
+    \ `computePerTokenGlobalScaleForFP4Quantization<T>` in cpp/tensorrt_llm/kernels/quantization.cu\
+    \ \u2014 a fused per-token reduction that computes globalScale = 448*6 / max(|x|)\
+    \ over the hidden dimension for fp16/bf16 input of shape [b, m, n] (or [m, n]),\
+    \ using float4 (16-byte) vectorized loads, the `VecType`/`getMaxAbs<T>` half2/bfloat162\
+    \ abs-max helpers, and `blockReduceMaxV2<float,1>` for the per-block reduction;\
+    \ supports an optional `tokensPerBatch` mask so trailing padded tokens are skipped."
+  source_baseline: 'The pre-PR PyTorch expression it replaces at the call site in
+    tensorrt_llm/_torch/modules/fused_moe/fused_moe_wide_ep.py (`forward_chunk`, low-precision
+    DeepEP fp4 combine path): `global_scales = (448 * 6) / final_hidden_states.abs().max(dim=-1,
+    keepdim=True).values.to(torch.float32)`. The same expression is the in-repo reference
+    `reference_calculate_global_scale` in tests/unittest/_torch/thop/test_fp4_calculate_global_scale.py.
+    The baseline is genuinely this composed-ATen reduction (abs -> max over last dim
+    -> to(float32) -> divide), not a pre-existing hand-written kernel, so a PyTorch
+    before/after is correct here.'
+  exclusions:
+  - 'The `calculate_nvfp4_global_scale` torch op wrapper in cpp/tensorrt_llm/thop/fp4Quantize.cpp:
+    shape/dtype dispatch, validation and TORCH_LIBRARY registration plumbing around
+    the one kernel.'
+  - The declarations in cpp/tensorrt_llm/kernels/quantization.h and cpp/tensorrt_llm/thop/fp4Quantize.h,
+    plus the explicit `template void` instantiations for half and __nv_bfloat16 in
+    quantization.cu.
+  - 'The `register_fake` meta-kernel for `trtllm::calculate_nvfp4_global_scale` in
+    tensorrt_llm/_torch/custom_ops/cpp_custom_ops.py: tracing plumbing, no compute.'
+  - 'The two-line call-site swap in fused_moe_wide_ep.py `forward_chunk`: integration
+    only; it defines the baseline rather than being a separate optimization.'
+  - "All of tests/unittest/_torch/thop/test_fp4_calculate_global_scale.py (accuracy,\
+    \ timing and invalid-input tests) \u2014 tests, not an optimization."
+  - 'The fp16 vs bf16 dtype specializations and the PDL / `cudaLaunchKernelEx` launch-attribute
+    setup: micro-variations and launch config of the same kernel, i.e. workloads/config
+    rather than separate variants.'
+  - "Pre-existing untouched kernels in quantization.cu such as `invokeFP4Quantization`,\
+    \ `invokeMxFP8Quantization` and `invokeBlockScaleInterleave*` \u2014 not modified\
+    \ by this PR."
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/43827
+repo: vllm-project/vllm
+pr_title: '[DSv4] Adding TRTLLM gen attention kernel'
+description: A fused CUDA kernel (fusedDeepseekV4FullCacheKernel) that, per token/head
+  warp, loads bf16 Q or KV, applies RMSNorm (Q only), GPT-J-style RoPE on the rope
+  dims, and writes Q in place (or to FP8) and KV into a contiguous paged cache (bf16
+  or per-tensor E4M3 FP8) in a single pass.
+source_type: pytorch
+target_type: cute_dsl
+name: vllm-project/vllm#43827 (cutedsl_full_cache_store)
+variant_key: cutedsl_full_cache_store
+focus:
+  target: 'The two new CuTeDSL full-cache store kernels in vllm/models/deepseek_v4/nvidia/ops/sparse_attn_compress_cutedsl.py:
+    `SparseAttnCompressNormRopeStoreFullC4Kernel` (C4 fused compress+norm+RoPE+store,
+    reached via `fused_kv_compress_norm_rope_insert_sparse_attn_cutedsl(..., store_full_kv=True)`)
+    and `SparseAttnNormRopeStoreFullKernel` (C128 store-only stage, reached via `split_kv_compress_norm_rope_insert_sparse_attn_cutedsl(...,
+    store_full_kv=True)`). Both write a byte-addressed contiguous 512-wide BF16 or
+    per-tensor-FP8 KV row (block size and `fp8_scale` passed at call time), replacing
+    the UE8M0 padded layout.'
+  source_baseline: The PyTorch reference `_reference_kv_compress_norm_rope(..., return_full_cache=True)`
+    in tests/kernels/test_compressor_kv_cache.py (exercised by the PR's new `test_cutedsl_full_cache_store`),
+    i.e. gather-from-state-cache + softmax-weighted compress + RMSNorm + GPT-J RoPE
+    + bf16/per-tensor-fp8 quant + scatter into `[num_blocks, block_size, 512]`. Note
+    the pre-PR CuTeDSL kernels `SparseAttnCompressNormRopeStoreC4Kernel` / `SparseAttnNormRopeStoreKernel`
+    are already-fast hand-written kernels that emit the *different* UE8M0 layout with
+    a separate 8B scale tail; they are the layout predecessors but not an output-equivalent
+    baseline, so do not benchmark against them directly.
+  exclusions:
+  - "`fusedDeepseekV4FullCacheKernel` in csrc/libtorch_stable/fused_deepseek_v4_qnorm_rope_kv_insert_kernel.cu\
+    \ \u2014 a separate variant."
+  - "`_build_flashinfer_mixed_sparse_indices_kernel` in vllm/models/deepseek_v4/common/ops/cache_utils.py\
+    \ \u2014 a separate variant."
+  - The unchanged UE8M0 kernels `SparseAttnCompressNormRopeStoreC4Kernel`, `SparseAttnNormRopeStoreKernel`
+    and `SparseAttnCompressC128Block8Kernel` (only re-ordered in the file).
+  - "The `store_full_kv` / `store_full_fp8` / `fp8_scale` argument threading through\
+    \ `compile_split_sparse_attn_cutedsl` and `compress_norm_rope_store_cutedsl` \u2014\
+    \ launcher plumbing around these kernels."
+  - "The BF16-vs-FP8 store branch selected by `store_full_fp8` \u2014 a dtype micro-variation\
+    \ of the same kernel, i.e. a workload, not a variant."
+architecture: sm90+
+task_format: 1

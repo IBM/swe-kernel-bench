@@ -1,0 +1,52 @@
+pr_url: https://github.com/vllm-project/vllm/pull/39458
+repo: vllm-project/vllm
+pr_title: '[MLA] Optimize mla indexer prepare uniform decode for MTP > 1'
+description: A Triton kernel (_prepare_uniform_decode_kernel) that, for each expanded
+  decode token, computes per-token sequence length, copies the corresponding block
+  table row from the source to the expanded buffer, and writes decode_lens=1, launched
+  with one program per expanded decode token.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#39458
+variant_key: prepare_uniform_decode
+focus:
+  target: '`_prepare_uniform_decode_kernel` (Triton) in vllm/v1/attention/backends/mla/indexer.py,
+    plus its launch site in `DeepseekV32IndexerMetadataBuilder._prepare_decode_tensors`
+    under the new `min_decode_len == max_decode_len` branch. The kernel fuses, into
+    one launch over `num_decodes * max_decode_len` programs, three things previously
+    done with separate PyTorch ops: (a) computing the per-token expanded context length
+    `seq_len - max_decode_len + local_idx + 1` into `decode_seq_lens_buffer`, (b)
+    replicating each request''s `block_table` row `max_decode_len` times into `expanded_block_table_buffer`
+    (blocked copy loop with `BLOCK_SIZE=1024`), and (c) filling `decode_lens_buffer`
+    with 1.'
+  source_baseline: 'The pre-PR PyTorch flatten path inside `_prepare_decode_tensors`
+    in the same file (the `not use_native and max_decode_len > 1` branch at base commit
+    e5de19ff9a64669bedfe5a532a48df8effd28707), which the PR keeps verbatim as the
+    variable-decode-length `else` branch. That baseline is a chain of PyTorch tensor
+    ops: `torch.repeat_interleave(seq_lens - decode_lens - query_start_loc, decode_lens,
+    output_size=actual_expanded)`, an add of `self.arange_buffer` plus 1 into `decode_seq_lens_buffer`,
+    a second `torch.repeat_interleave(block_table, decode_lens, dim=0)` into `expanded_block_table_buffer`,
+    tail zero-fills, and `decode_lens_buffer[:num_decode_tokens] = 1`. It is a PyTorch
+    op sequence (not an already-optimized kernel), so the before/after is ''several
+    eager repeat_interleave/elementwise launches'' vs ''one fused Triton kernel'',
+    specialized to the uniform-decode-length case where all `decode_lens` equal `max_decode_len`.'
+  exclusions:
+  - "The variable-decode-length `else` branch in `_prepare_decode_tensors` \u2014\
+    \ unchanged pre-PR code that was only re-indented under the new `if`; it is the\
+    \ BEFORE, not a second optimization."
+  - "Hoisting `min_decode_len = int(decode_lens_cpu.min().item())` from the native\
+    \ branch to the top of `_prepare_decode_tensors` \u2014 branch-selection plumbing\
+    \ with no compute change."
+  - "The native / `use_native and next_n > 1` path using `decode_seq_lens_buffer`\
+    \ 2D and `offsets_buffer`, and the `requires_padding` / `pack_seq_triton` logic\
+    \ \u2014 untouched by this PR."
+  - "Buffer allocation of `decode_seq_lens_buffer`, `expanded_block_table_buffer`,\
+    \ `decode_lens_buffer`, `arange_buffer` in the builder `__init__` \u2014 pre-existing\
+    \ allocation, not part of this optimization."
+  - "`BLOCK_SIZE=1024` and other launch-config choices \u2014 a workload/tuning knob\
+    \ of the same kernel, not a separate variant."
+  - "Unrelated helpers in indexer.py (`split_indexer_prefill_chunks`, `build_one_prefill_chunk`,\
+    \ `kv_spans_from_batches`) and the DeepGEMM paged-MQA metadata calls \u2014 not\
+    \ modified."
+architecture: sm70+
+task_format: 1

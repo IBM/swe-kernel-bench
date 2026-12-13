@@ -1,0 +1,46 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29345
+repo: vllm-project/vllm
+pr_title: '[Perf] Optimize batch invariant BMM, 18.1% Throughput improvement, 10.7%
+  TTFT improvement'
+description: A new Triton @triton.jit bmm_kernel performing batched GEMM (B, M, K)
+  x (B, K, N) -> (B, M, N) in a single launch with 2D grid (batch, tile_m*tile_n),
+  fixed K-order accumulation for batch invariance, and dtype-specific block/warp configs.
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#29345
+variant_key: bmm_batch_invariant_triton
+focus:
+  target: The new `bmm_kernel` Triton JIT kernel and its launcher `bmm_batch_invariant`
+    in vllm/model_executor/layers/batch_invariant.py. A single batched-GEMM kernel
+    launch computing (B, M, K) x (B, K, N) -> (B, M, N) with a 2D grid of (B, num_m_tiles
+    * num_n_tiles), batch offsets applied via stride_ab/stride_bb/stride_cb, and a
+    fixed-order fp32 K-accumulation loop that preserves batch invariance.
+  source_baseline: 'The pre-PR body of `bmm_batch_invariant` in the same file, which
+    is an already-optimized Triton path, NOT a torch.bmm strawman: it looped `for
+    i in range(a.shape[0])` calling the existing persistent 2D kernel `matmul_persistent`
+    (which launches `matmul_kernel_persistent`) once per batch element, collected
+    the per-slice outputs into a Python list, and combined them with `torch.stack(results,
+    dim=0)` plus an optional `out.copy_(result)`. The win comes from replacing B kernel
+    launches + a stack/copy with one batched launch, so the baseline MUST reuse the
+    unmodified `matmul_persistent` / `matmul_kernel_persistent` code (still present
+    in the merged file for the 2D mm/addmm paths) rather than any dense PyTorch reference.
+    torch.bmm is only valid as a numerical correctness check, not as the performance
+    baseline.'
+  exclusions:
+  - "`matmul_kernel_persistent` and `matmul_persistent` themselves \u2014 untouched\
+    \ by this PR; they remain the 2D mm path and serve only as the baseline's inner\
+    \ kernel, not as an optimization target."
+  - "`matmul_batch_invariant`, `addmm_batch_invariant`, `mm_batch_invariant` and the\
+    \ `_log_softmax_kernel` / RMSNorm paths in batch_invariant.py \u2014 unchanged\
+    \ surrounding code in the same file."
+  - "The per-dtype `configs` dict (BLOCK_SIZE_M/N/K, num_stages, num_warps) and the\
+    \ A_LARGE/B_LARGE/C_LARGE int64-offset flags \u2014 launcher config and micro-variations\
+    \ of the one kernel, i.e. workload knobs, not separate variants."
+  - "The input validation ValueErrors (batch/inner-dim/dtype mismatch) and the `out=`\
+    \ handling added to `bmm_batch_invariant` \u2014 plumbing."
+  - "tests/v1/determinism/utils.py: gating the FLASHINFER backend behind `has_flashinfer()`\
+    \ \u2014 test infrastructure."
+  - "tests/v1/determinism/test_batch_invariance.py: removal of three `@pytest.mark.forked`\
+    \ decorators \u2014 test infrastructure."
+architecture: sm80+
+task_format: 1

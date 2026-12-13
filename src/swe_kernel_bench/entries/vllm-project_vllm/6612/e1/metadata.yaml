@@ -1,0 +1,37 @@
+pr_url: https://github.com/vllm-project/vllm/pull/6612
+repo: vllm-project/vllm
+pr_title: '[Kernel][Core] Add AWQ support to the Marlin kernel '
+description: 'Two CUDA kernels: (1) awq_marlin_repack, which converts AWQ-format quantized
+  weights into Marlin''s tiled layout on-the-fly, and (2) an extended gptq_marlin
+  GEMM kernel that supports zero-points (dequant_4bit_zp/dequant_8bit_zp) enabling
+  AWQ-quantized matmul in Marlin format.'
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#6612 (awq_marlin_repack)
+variant_key: awq_marlin_repack
+focus:
+  target: "`awq_marlin_repack_kernel` (and its launcher `awq_marlin_repack`) in the\
+    \ new file csrc/quantization/gptq_marlin/awq_marlin_repack.cu \u2014 an on-the-fly\
+    \ kernel that converts an AWQ-packed int4/int8 weight matrix into Marlin tile\
+    \ layout, using cp_async double-buffered staging through shared memory, undoing\
+    \ AWQ's nibble interleaving and re-emitting tensor-core-ordered packed words."
+  source_baseline: 'The in-repo Python reference it is validated against in `test_awq_marlin_repack`
+    (tests/kernels/test_marlin_gemm.py): AWQ-packed weights are unpacked and re-packed
+    on the host via `awq_pack`/`unpack_cols` in vllm/model_executor/layers/quantization/utils/quant_utils.py
+    plus `marlin_weights`/`get_weight_perm` in utils/marlin_utils_test.py, and the
+    kernel output is asserted allclose to that `marlin_q_w_1`. No pre-PR GPU repack
+    kernel existed for the AWQ layout, so this host-side tensor-shuffle reference
+    is the legitimate BEFORE.'
+  exclusions:
+  - "The `has_zp` Marlin GEMM path in gptq_marlin.cu including `dequant_4bit_zp`/`dequant_8bit_zp`\
+    \ \u2014 the separate GEMM variant."
+  - "`gptq_marlin_repack_kernel` in gptq_marlin_repack.cu \u2014 pre-existing GPTQ\
+    \ repack kernel, only renamed here."
+  - The `awq_marlin.py` linear layer and `process_weights_after_loading` plumbing
+    that calls this kernel.
+  - 'Host-side plumbing: csrc/ops.h, csrc/torch_bindings.cpp, CMakeLists.txt, vllm/_custom_ops.py.'
+  - "The `__CUDA_ARCH__ < 800` empty-kernel stub and TORCH_CHECK_NOT_IMPLEMENTED fallback\
+    \ \u2014 a compile guard, not an optimization."
+  - Test-only changes in tests/kernels/test_marlin_gemm.py and tests/quantization/test_configs.py.
+architecture: sm80+
+task_format: 1

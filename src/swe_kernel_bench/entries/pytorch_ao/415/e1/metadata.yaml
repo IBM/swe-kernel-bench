@@ -1,0 +1,36 @@
+pr_url: https://github.com/pytorch/ao/pull/415
+repo: pytorch/ao
+pr_title: '[FEAT] Add custom CUDA `tinygemm` unpacker'
+description: CUDA kernels (_unpack_tensor_core_tiled_layout and _dequantize_tensor_core_tiled_layout)
+  that reorder int4 weights packed for tinygemm back to their original [N,K] logical
+  layout, and optionally dequantize to bfloat16 using per-group scales/zeros via bit-twiddling
+  i4->bf16 conversion.
+source_type: pytorch
+target_type: cuda
+name: pytorch/ao#415 (unpack_tensor_core_tiled_layout)
+variant_key: unpack_tensor_core_tiled_layout
+focus:
+  target: The `kDequant = false` instantiation of the templated `_dequantize_int4_kernel`
+    in `torchao/csrc/cuda/tensor_core_tiled_layout/tensor_core_tiled_layout.cu`, launched
+    by the host function `_unpack_tensor_core_tiled_layout` (exposed as `torchao.ops.unpack_tensor_core_tiled_layout`).
+    One warp per (n-tile, k-super-tile) reads the 4D tensor-core-tiled pack `[N/8][K/(innerKTiles*16)][32][innerKTiles/2]`,
+    extracts the eight 4-bit nibbles with shift/mask, and scatters them to the original
+    N x K int32 logical layout using 4 precomputed `ks[]` offsets and vectorized `int2`
+    stores.
+  source_baseline: "No unpacking function existed pre-PR \u2014 `torch.ops.aten._convert_weight_to_int4pack`\
+    \ only packs. The BEFORE is therefore a PyTorch/ATen reference that inverts that\
+    \ packing (the permute + tensor-core tile reordering of `aten/src/ATen/native/cuda/int4mm.cu`)\
+    \ to recover the N x K int32 tensor; correctness is pinned by `test/test_ops.py::test_unpack_tensor_core_tiled_layout_correctness`,\
+    \ which asserts `torch.equal(t, unpacked)` for the original randint tensor `t`."
+  exclusions:
+  - "`dequantize_tensor_core_tiled_layout` / the fused `kDequant = true` bf16 dequant\
+    \ instantiation with `convert_i4x8_to_bf16x2x4` \u2014 a separate variant."
+  - 'The `if (innerKTiles == 2 | 4 | 8)` launch branches in `_unpack_tensor_core_tiled_layout`:
+    template dispatch over a workload parameter, not distinct variants.'
+  - 'Op registration plumbing: `torchao/csrc/tensor_core_tiled_layout.cpp` TORCH_LIBRARY_FRAGMENT
+    defs, the `TORCH_LIBRARY_IMPL(torchao, CUDA, ...)` block, and the Python wrapper
+    plus `@register_custom_op` fake/meta kernel in `torchao/ops.py`.'
+  - All of test/test_ops.py, including the `opcheck` test `test_unpack_tensor_core_tiled_layout_op`
+    and the `TORCH_VERSION_AFTER_2_5` / test_aot_dispatch_dynamic gating.
+architecture: sm80+
+task_format: 1

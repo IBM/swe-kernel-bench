@@ -1,0 +1,37 @@
+pr_url: https://github.com/pytorch/ao/pull/1455
+repo: pytorch/ao
+pr_title: '[float8nocompile] Add alternate Triton kernels for FP8 conversion which
+  use atomic_max-based algo instead of reduction-based algo'
+description: New Triton kernels for high-precision-to-FP8 dynamic tensorwise conversion
+  using tl.atomic_max on a single shared global amax tensor, followed by scale computation
+  and FP8 cast kernels, with autotuned BLOCK_SIZE.
+source_type: triton
+target_type: triton
+name: pytorch/ao#1455 (reduction_block_size)
+variant_key: reduction_block_size
+focus:
+  target: 'The REDUCTION code path in torchao/prototype/float8nocompile/kernels/fp8_dynamic_tensorwise.py
+    after this PR: `_block_amax_reduction` / `_fp8_scale_reduction` / `_to_fp8_reduction`
+    launched from `triton_hp_tensor_to_float8_dynamic(..., algo=KernelAlgorithm.REDUCTION)`
+    with `BLOCK_SIZE = min(512, num_elements)` instead of the previous hardcoded 8,
+    which shrinks the host-allocated `block_amaxes` buffer of size `num_elements //
+    BLOCK_SIZE` and the serial reduction loop in `_fp8_scale_reduction` by 64x.'
+  source_baseline: "The identical pre-PR reduction kernels in the same file (`_block_amax`,\
+    \ `_fp8_scale`, `_to_fp8`) with `BLOCK_SIZE = 8  # TODO(danielvegamyhre): tune\
+    \ this for perf` and the correspondingly huge `block_amaxes` buffer. The baseline\
+    \ is this existing hand-written Triton path \u2014 the algorithm is unchanged,\
+    \ only the block size and buffer size differ, so do not substitute a PyTorch strawman."
+  exclusions:
+  - "The `atomic_max` variant: the new `_block_amax_atomic` / `_fp8_scale_atomic`\
+    \ / `_to_fp8_atomic` kernels and their `triton.autotune` configs \u2014 a sibling\
+    \ variant."
+  - "The `KernelAlgorithm` enum and `algo` dispatch argument \u2014 plumbing."
+  - "`fp8_dynamic_tensorwise_test.py` parametrization \u2014 tests."
+  - "`benchmark/benchmark.py` dtype-list and result-header changes \u2014 harness\
+    \ cosmetics."
+  - "The `tl.max(tl.abs(vals), axis=0)` -> `tl.max(tl.abs(vals))` edit \u2014 a no-op\
+    \ cleanup."
+  - "Renaming `_block_amax`/`_fp8_scale`/`_to_fp8` to the `_reduction` suffixed names\
+    \ \u2014 a rename."
+architecture: sm90+
+task_format: 1
