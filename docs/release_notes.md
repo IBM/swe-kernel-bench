@@ -6,37 +6,43 @@ measurements. Task IDs and revisions are listed in the
 includes tasks whose recorded speedup is below 1.0; membership does not change
 when a timing crosses that threshold.
 
-## Fixed cohort and the admission threshold
+## Admission and reference measurements
 
 The admission criterion is a geometric-mean gold speedup of at least 1.0×.
-This release preserves the paper's fixed 160-task cohort and its recorded
-reference measurements: 147 tasks meet that threshold in this snapshot and
-13 are below it. Reapplying the threshold would change the published benchmark.
-The references match the paper's pinned measurements and reproduce its
-1.77× median and 3.19× geometric-mean gold speedup.
+Admission establishes membership in the fixed task cohort. Later measurements
+update the reference results while preserving that cohort.
 
-| Task ID | Recorded gold speedup |
-| --- | ---: |
-| NVIDIA_TensorRT-LLM/12642/e1 | 0.447× |
-| NVIDIA_TransformerEngine/1641/e3 | 0.569× |
-| linkedin_Liger-Kernel/135/e0 | 0.625× |
-| flashinfer-ai_flashinfer/585/e0 | 0.745× |
-| NVIDIA_TensorRT-LLM/6818/e0 | 0.838× |
-| flashinfer-ai_flashinfer/1926/e0 | 0.909× |
-| linkedin_Liger-Kernel/618/e0 | 0.925× |
-| linkedin_Liger-Kernel/169/e0 | 0.962× |
-| linkedin_Liger-Kernel/1171/e0 | 0.973× |
-| sgl-project_sglang/26318/e0 | 0.983× |
-| vllm-project_vllm/42527/e0 | 0.983× |
-| vllm-project_vllm/23414/e0 | 0.987× |
-| NVIDIA_TensorRT-LLM/14869/e0 | 0.991× |
+The release contains the paper's 160 tasks and recorded reference measurements.
+Those references reproduce the paper's 1.77× median and 3.19× geometric-mean
+gold speedup. In the paper snapshot, 147 tasks meet the admission threshold and
+13 are below it. All 13 had qualifying full H100 runs in the original admission
+snapshot (`bench-v3`, September 25, 2026), under the same source-baseline policy.
 
-These values use the reported source-baseline policy: default `torch.compile`
-for PyTorch sources, with the recorded direct fallback, and direct timing for
-other sources. Each task's speedup is aggregated geometrically over verified,
-timed workloads. The reference JSON retains its recorded measurement precision.
-The exceptions are explicit; no workloads or measurements are replaced to
-make a task cross the threshold.
+| Task ID | Original admission speedup | Paper reference speedup |
+| --- | ---: | ---: |
+| NVIDIA_TensorRT-LLM/12642/e1 | 1.996× | 0.447× |
+| NVIDIA_TransformerEngine/1641/e3 | 1.061× | 0.569× |
+| linkedin_Liger-Kernel/135/e0 | 1.038× | 0.625× |
+| flashinfer-ai_flashinfer/585/e0 | 3.020× | 0.745× |
+| NVIDIA_TensorRT-LLM/6818/e0 | 1.742× | 0.838× |
+| flashinfer-ai_flashinfer/1926/e0 | 1.075× | 0.909× |
+| linkedin_Liger-Kernel/618/e0 | 1.854× | 0.925× |
+| linkedin_Liger-Kernel/169/e0 | 1.507× | 0.962× |
+| linkedin_Liger-Kernel/1171/e0 | 1.771× | 0.973× |
+| sgl-project_sglang/26318/e0 | 1.673× | 0.983× |
+| vllm-project_vllm/42527/e0 | 1.153× | 0.983× |
+| vllm-project_vllm/23414/e0 | 1.003× | 0.987× |
+| NVIDIA_TensorRT-LLM/14869/e0 | 1.508× | 0.991× |
+
+The original admission and paper reference runs retain their recorded harness
+fingerprints; they represent different measurement snapshots. The table labels
+them separately. `results/target.json` contains the paper reference, with its
+original timing precision, environment, and harness fingerprint.
+
+The source-baseline policy uses default `torch.compile` for PyTorch sources,
+with the recorded direct fallback, and direct timing for other sources.
+Each task's speedup is aggregated geometrically over verified, timed workloads.
+Task IDs, workload definitions and paper reference values are preserved.
 
 ## Accepted reference limitations
 
