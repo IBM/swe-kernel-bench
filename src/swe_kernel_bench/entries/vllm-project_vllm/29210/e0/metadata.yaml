@@ -1,0 +1,47 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29210
+repo: vllm-project/vllm
+pr_title: '[Model Runner V2] Optimize Gumbel Sampling Kernel'
+description: Post-PR kernel uses a 2D grid (num_reqs, ceil(vocab/1024)) with BLOCK_SIZE=1024
+  so each program handles only one vocab tile, computes a local argmax/max (adding
+  Gumbel noise only for non-greedy rows) and writes per-block partial results; a small
+  post-processing step (torch.argmax over local_max plus gather on local_argmax) reduces
+  the partials to the global sampled token id.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#29210
+variant_key: gumbel_sample_two_step_argmax
+focus:
+  target: "`_gumbel_sample_kernel` plus its launcher `gumbel_sample` in vllm/v1/worker/gpu/sampler.py\
+    \ \u2014 the post-PR two-step reduction: a 2D grid of (num_reqs, num_blocks) with\
+    \ BLOCK_SIZE=1024 where each program handles one vocab tile, optionally adds Gumbel\
+    \ noise (tl.randint/tl.rand -> -log(-log(r))), and writes per-tile local argmax\
+    \ token ids into `local_argmax` and per-tile max values into `local_max`; the\
+    \ global token is then resolved in the launcher by `local_max.argmax(dim=-1, keepdim=True)`\
+    \ followed by `local_argmax.gather(...).view(-1)`."
+  source_baseline: "The pre-PR version of the same `_gumbel_sample_kernel`/`gumbel_sample`\
+    \ in vllm/v1/worker/gpu/sampler.py (base commit c6fa389), which is an existing\
+    \ hand-written Triton kernel, NOT a PyTorch strawman. The baseline launches a\
+    \ 1D grid of (num_reqs,) \u2014 one block per request \u2014 with num_warps=8\
+    \ and BLOCK_SIZE=16384, and each block serially loops `for i in range(0, vocab_size,\
+    \ BLOCK_SIZE)` carrying running `max_val`/`max_idx` via tl.where to reduce the\
+    \ entire vocab dimension itself, storing the final token straight into `sampled`.\
+    \ It also has two fully separate code paths inside the kernel: an early-return\
+    \ greedy branch (no noise) and a random-sampling branch. The benchmark must compare\
+    \ this single-block serial reduction against the new tiled local-argmax + torch\
+    \ post-pass over the same logits/seed/pos/is_greedy inputs."
+  exclusions:
+  - "The import swap from `import triton` / `import triton.language as tl` to `from\
+    \ vllm.triton_utils import tl, triton` \u2014 plumbing only, no perf effect."
+  - "The merging of the greedy early-return branch and the random-sampling branch\
+    \ into one `if not is_greedy:` block \u2014 a byproduct of the same rewrite, not\
+    \ a separately selectable strategy or its own variant."
+  - "The BLOCK_SIZE change 16384 -> 1024 and the dropping of the explicit num_warps=8\
+    \ \u2014 launch-config tuning of the same kernel, a workload knob rather than\
+    \ a distinct optimization."
+  - "The `Sampler` class, `Sampler.sample`, `apply_top_k_top_p`, and the temperature/top-k/top-p\
+    \ preprocessing \u2014 unchanged by this PR."
+  - "`_topk_log_softmax_kernel` and `compute_topk_logprobs` later in vllm/v1/worker/gpu/sampler.py\
+    \ \u2014 byte-for-byte identical before and after this PR."
+architecture: sm70+
+task_format: 1

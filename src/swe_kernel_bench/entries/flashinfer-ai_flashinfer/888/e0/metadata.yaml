@@ -1,0 +1,43 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/888
+repo: flashinfer-ai/flashinfer
+pr_title: feat - support mla kvcache store
+description: A CUDA kernel that scatters appended compressed-KV (ckv, dim=512) and
+  key-positional-embedding (kpe, dim=64) tensors into paged caches using batch_indices
+  and positions, with vectorized memcpy per token across threads.
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#888
+variant_key: append_paged_mla_kv_cache
+focus:
+  target: "`AppendPagedKVMlaCacheKernel` (and its launcher `AppendPagedKVMlaCache`)\
+    \ added in include/flashinfer/page.cuh \u2014 a vectorized scatter that writes\
+    \ ragged `append_ckv` [nnz, 512] and `append_kpe` [nnz, 64] rows into the paged\
+    \ MLA caches `ckv_cache`/`kpe_cache` ([num_pages, page_size, dim]) using `batch_indices`,\
+    \ `positions`, `kv_indptr`, `kv_indices`, `kv_last_page_len`; exposed as `flashinfer.append_paged_mla_kv_cache`\
+    \ in flashinfer/page.py via `csrc/page.cu::append_paged_mla_kv_cache`."
+  source_baseline: "There was no MLA append path before this PR (`append_paged_mla_kv_cache`\
+    \ is entirely new), so the BEFORE is a PyTorch reference scatter equivalent to\
+    \ what tests/test_mla_page.py checks: flatten `ckv_cache`/`kpe_cache` to [num_pages*page_size,\
+    \ dim] and index-copy each appended row to `(kv_indices[kv_indptr[batch_indices[i]]\
+    \ + positions[i] // page_size]) * page_size + positions[i] % page_size`, i.e.\
+    \ `index_copy_`/advanced-indexing assignment over ckv and kpe. Do NOT use the\
+    \ existing non-MLA `AppendPagedKVCacheKernel` as the baseline \u2014 that kernel\
+    \ handles a different (K/V, num_heads) layout and is not what this replaces."
+  exclusions:
+  - "The pre-existing `AppendPagedKVCacheKernel` / `AppendPagedKVCache` non-MLA path\
+    \ in include/flashinfer/page.cuh \u2014 untouched by this PR."
+  - "New `paged_kv_mla_t::get_ckv_ptr` / `get_kpe_ptr` accessors in page.cuh \u2014\
+    \ helpers of this same kernel, not a separate optimization."
+  - 'Torch-library plumbing: `append_paged_mla_kv_cache` declarations/`m.def` in csrc/flashinfer_ops.cu
+    and csrc/flashinfer_page_ops.cu, the arg checks and dtype dispatch in csrc/page.cu,
+    and the Python wrapper/custom-op registration in flashinfer/page.py and flashinfer/__init__.py.'
+  - "tests/test_mla_page.py and the `pytest` line added to scripts/task_jit_run_tests_part2.sh\
+    \ \u2014 tests, not benchmarkable work."
+  - "benchmarks/bench_append_paged_mla_kv_cache.py \u2014 harness only; also its `get_batch_indices_positions`/`get_seq_lens`\
+    \ index-conversion step, which is pre-existing and outside the measured kernel."
+  - "docs/api/page.rst entry \u2014 documentation."
+  - "The hardcoded `head_dim_ckv == 512` / `head_dim_kpe == 64` and `vec_size = 2`\
+    \ constants and the occupancy-based grid sizing \u2014 configuration of this one\
+    \ kernel, not distinct variants."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,56 @@
+pr_url: https://github.com/sgl-project/sglang/pull/21387
+repo: sgl-project/sglang
+pr_title: '[Diffusion] Optimize diffusion Triton rotary embedding by processing multiple
+  heads per token'
+description: 'Post-PR Triton kernel using a 2D grid over (batch*token, head blocks)
+  with a new BLOCK_HEADS tile dimension: it loads cos/sin once per token and applies
+  the interleaved rotary FMA rotation to BLOCK_HEADS heads simultaneously via 2D pointer
+  arithmetic with head/element masks, plus explicit head strides and autotune configs
+  over (BLOCK_HEADS, BLOCK_HS_HALF) keyed on num_heads and head_size.'
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: sgl-project/sglang#21387
+variant_key: rotary_embedding_multihead_block
+focus:
+  target: '`_rotary_embedding_kernel` in python/sglang/jit_kernel/diffusion/triton/rotary.py
+    (the file now lives at python/sglang/kernels/ops/diffusion/rope/rotary_triton.py),
+    together with its launcher `apply_rotary_embedding` in the same file. The PR converts
+    the kernel from a 1D grid of one program per (token, head) row to a 2D grid `(bsz*num_tokens,
+    cdiv(num_heads, BLOCK_HEADS))` where each program handles a BLOCK_HEADS x BLOCK_HS_HALF
+    tile of heads for one token: x/output are viewed as (bsz*num_tokens, num_heads,
+    head_size) with separate row/head strides, the cos/sin row is loaded once per
+    program with only `half_mask` and broadcast across the head axis via `[None, :]`,
+    and loads/stores become 2D under `mask = head_mask[:, None] & half_mask[None,
+    :]`. The interleaved (x1 = even lanes, x2 = odd lanes) fp32 `tl.fma` rotation
+    math is unchanged.'
+  source_baseline: "The pre-PR version of this same Triton kernel at base commit 68f7f00174b354bebcd2bb2b0564359b32bf2c43\
+    \ \u2014 an ALREADY-OPTIMIZED, autotuned Triton kernel (configs over BLOCK_HS_HALF\
+    \ in {32,64,128,256}, autotune key `head_size`) launched with `grid = (bsz * num_tokens\
+    \ * num_heads,)` over `x.view(-1, head_size)`, deriving `token_idx = (row_idx\
+    \ // num_heads) % num_tokens` and reloading the cos/sin row in every program.\
+    \ The BEFORE must be that one-row-per-(token,head) Triton kernel, NOT a PyTorch\
+    \ strawman. `apply_rotary_embedding_native` in python/sglang/kernels/ops/diffusion/common/fallback_torch.py\
+    \ (x1*cos - x2*sin / x2*cos + x1*sin, then `torch.stack(...).flatten(-2)`) is\
+    \ the in-repo correctness reference only, and may be used to validate numerics\
+    \ but not as the performance baseline. Representative shapes from the PR: (1,115200,24,128),\
+    \ (1,32760,12,128), (2,4096,24,128), (1,4096,32,64), (4096,24,128)."
+  exclusions:
+  - 'The autotune config-list edit itself (adding BLOCK_HEADS=1/2/4/8 entries and
+    widening the `key` to ["num_heads", "head_size"]): tuning-space plumbing for the
+    one kernel, not a separate optimization, and the dropped BLOCK_HS_HALF=128/256
+    configs are a micro-variation.'
+  - 'The extra `stride_out_bt`/`stride_out_head`/`stride_x_head` kernel arguments
+    and the `x.view(bsz*num_tokens, num_heads, head_size)` reshape in `apply_rotary_embedding`:
+    launcher plumbing required by the 2D grid, with no standalone before/after.'
+  - 'The unchanged `interleaved` cos/sin preprocessing in `apply_rotary_embedding`
+    (`cos[..., ::2].contiguous()` vs `cos.contiguous()`): untouched by this PR.'
+  - '`apply_rotary_embedding_native` in common/fallback_torch.py and `fallback_npu.py`:
+    pre-existing reference/fallback paths, not modified by this PR.'
+  - 'The CUDA rotary paths `apply_rotary_embedding` in kernels/aot/csrc/elementwise/pos_enc.cu,
+    kernels/jit/csrc/elementwise/pos_enc.cuh, and musa/pos_encoding_contiguous.mu:
+    unrelated same-named kernels outside this diff.'
+  - 'End-to-end HunyuanVideo denoise / generate timings quoted in the PR description:
+    model-level measurements, not a kernel variant.'
+architecture: sm80+
+task_format: 1

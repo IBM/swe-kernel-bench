@@ -1,0 +1,49 @@
+pr_url: https://github.com/vllm-project/vllm/pull/26132
+repo: vllm-project/vllm
+pr_title: '[DeepSeek] Improve performance of DS MLA cache kernel'
+description: 'The optimized kernel uses only 96 threads (3 warps) per block: each
+  NoPE thread loads 8 elements via a single int4 vectorized load, computes its per-thread
+  max, reduces across a 16-lane half-warp with shuffle-XOR (eliminating shared memory
+  and block-wide syncs), writes the tile scale from lanes 0/16, converts 8 values
+  to FP8 E4M3 and stores them as one aligned 64-bit write; the RoPE warp handles 2
+  elements per thread with a 32-bit vectorized load/store.'
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#26132
+variant_key: concat_and_cache_ds_mla
+focus:
+  target: "`concat_and_cache_ds_mla_kernel` in csrc/cache_kernels.cu \u2014 the rewritten\
+    \ fp8_ds_mla KV-cache write kernel in which each thread handles 8 NoPE elements\
+    \ (vectorized `int4` load, half-warp `VLLM_SHFL_XOR_SYNC_WIDTH` max-abs reduction\
+    \ over 16 lanes, per-tile fp8 e4m3 scaled_convert, single aligned 64-bit store)\
+    \ or 2 RoPE elements (32-bit vectorized load/store), launched with `dim3 block(96)`\
+    \ (3 warps) from `concat_and_cache_mla` in the same file."
+  source_baseline: "The pre-PR version of this same CUDA kernel, `concat_and_cache_ds_mla_kernel`\
+    \ in csrc/cache_kernels.cu at the PR's merge-base \u2014 one element per thread,\
+    \ `dim3 block(576)` (18 warps), a `__shared__ float smem[20]` staging array holding\
+    \ 16 per-warp partial max-abs values plus 4 tile scales, full 32-lane `__shfl_down_sync`\
+    \ reductions, two `__syncthreads()` barriers, an `FLT_MIN` clamp on the tile scale,\
+    \ and scalar per-element loads/stores. The BEFORE is this existing hand-written\
+    \ CUDA kernel, NOT a PyTorch strawman \u2014 do not construct a high-level torch\
+    \ baseline. The Python loop in `test_concat_and_cache_ds_mla` (tests/kernels/attention/test_cache.py)\
+    \ is only a correctness reference for the fp8_ds_mla cache layout (packed 8-bit\
+    \ NoPE, 4 fp32 tile scales at byte offset kv_lora_rank, 16-bit RoPE tail), not\
+    \ a performance baseline."
+  exclusions:
+  - 'The block-size change from 576 to 96 threads and the rewritten comments in the
+    `kv_cache_dtype == "fp8_ds_mla"` branch of `concat_and_cache_mla`: launcher plumbing
+    for this one kernel, not a separate variant.'
+  - 'Removal of the `#include <cfloat>` header and the now-unused `FLT_MIN` scale
+    clamp: a side effect of dropping the shared-memory scale staging, not an independent
+    optimization.'
+  - "The RoPE-branch vectorization (2 elements per thread via 32-bit load/store) is\
+    \ part of this same kernel launch, not a separately selectable path \u2014 benchmark\
+    \ it together with the NoPE path, do not split it out."
+  - 'The `ROCM`/`USE_ROCM` `__shfl_down_sync` ifdef replaced by `VLLM_SHFL_XOR_SYNC_WIDTH`:
+    a portability refactor inside the same reduction.'
+  - '`tests/kernels/attention/test_cache.py::test_concat_and_cache_ds_mla` and the
+    unchanged `nvfp4_ds_mla` / generic `concat_and_cache_mla_kernel` paths: tests
+    and untouched sibling kernels.'
+architecture: sm90+
+task_format: 1

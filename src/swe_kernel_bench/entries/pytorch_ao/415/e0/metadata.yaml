@@ -1,0 +1,44 @@
+pr_url: https://github.com/pytorch/ao/pull/415
+repo: pytorch/ao
+pr_title: '[FEAT] Add custom CUDA `tinygemm` unpacker'
+description: CUDA kernels (_unpack_tensor_core_tiled_layout and _dequantize_tensor_core_tiled_layout)
+  that reorder int4 weights packed for tinygemm back to their original [N,K] logical
+  layout, and optionally dequantize to bfloat16 using per-group scales/zeros via bit-twiddling
+  i4->bf16 conversion.
+source_type: cuda
+target_type: cuda
+name: pytorch/ao#415 (dequantize_tensor_core_tiled_layout)
+variant_key: dequantize_tensor_core_tiled_layout
+focus:
+  target: "The `kDequant = true` instantiation of the templated `_dequantize_int4_kernel`\
+    \ in `torchao/csrc/cuda/tensor_core_tiled_layout/tensor_core_tiled_layout.cu`,\
+    \ launched by the host function `_dequantize_tensor_core_tiled_layout` (exposed\
+    \ as `torchao.ops.dequantize_tensor_core_tiled_layout`). One warp per (n-tile,\
+    \ k-super-tile) reads the tensor-core-tiled int32 pack, converts u4 -> s4 -> bfloat16\
+    \ with the `convert_i4x8_to_bf16x2x4` lop3/fma.rn.bf16x2 bit-twiddling helper,\
+    \ broadcasts one packed scale/zero pair per q-group with `__bfloat162bfloat162`,\
+    \ and writes vectorized `__nv_bfloat162` results via `__hfma2` \u2014 i.e. unpacking\
+    \ and dequantization fused into a single pass."
+  source_baseline: 'No pre-PR fused path exists; the BEFORE is the in-repo PyTorch
+    reference this kernel is checked against in `test/test_ops.py::test_dequantize_tensor_core_tiled_layout_correctness_unpack_and_dequant`:
+    unpack the packed weight back to N x K and then call `torchao.quantization.utils.groupwise_affine_dequantize_tensor_from_qparams`
+    (equivalently the local `dequant_ref` helper) with scales/zeros recovered via
+    `unpack_tinygemm_scales_and_zeros`. The other reference the test compares against
+    is the identity-matrix hack `torch.ops.aten._weight_int4pack_mm(torch.eye(k),
+    packed, group_size, scales_and_zeros).t()`, which is a full tinygemm GEMM used
+    only as a numerical oracle and must not be treated as the performance baseline.'
+  exclusions:
+  - "`unpack_tensor_core_tiled_layout` / the `kDequant = false` int32-unpack instantiation\
+    \ of `_dequantize_int4_kernel` \u2014 a separate variant."
+  - 'The `RUN_DEQUANT` / `DISPATCH_Q_GROUP` macros in tensor_core_tiled_layout.cu:
+    launch-time dispatch over inner_k_tiles and group_size, i.e. workload parameters
+    of this one kernel, not distinct variants.'
+  - 'The `torch.ops.aten._weight_int4pack_mm` identity-matrix dequant trick in test/test_ops.py:
+    a correctness oracle, not an optimization.'
+  - 'Op registration plumbing: `torchao/csrc/tensor_core_tiled_layout.cpp` TORCH_LIBRARY_FRAGMENT
+    defs, the `TORCH_LIBRARY_IMPL(torchao, CUDA, ...)` block, and the Python wrapper
+    plus `@register_custom_op` fake/meta kernel in `torchao/ops.py`.'
+  - All of test/test_ops.py, including the `opcheck` tests `test_dequantize_tensor_core_tiled_layout_op`
+    and the `TORCH_VERSION_AFTER_2_5` / test_aot_dispatch_dynamic gating.
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,58 @@
+pr_url: https://github.com/vllm-project/vllm/pull/44173
+repo: vllm-project/vllm
+pr_title: '[Kernel] Speed up silu_and_mul_per_block_quant with warp-shuffle reduction
+  + vectorized I/O'
+description: Post-PR kernel assigns one warp per (token, group) with 4 warps (128
+  threads) per block; each lane owns EPT = group_size/32 contiguous elements loaded
+  as a single aligned wide vector load for gate and up, computes fp32 SiLU(gate)*up
+  in registers, reduces the abs-max with __shfl_xor_sync warp shuffles (no shared
+  memory, no __syncthreads), computes the scale in registers with lane 0 writing it,
+  and quantizes/writes results with one wide vector store; launch config and grid
+  dims updated accordingly.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#44173
+variant_key: silu_and_mul_per_block_quant
+focus:
+  target: '`vllm::silu_and_mul_per_block_quant_kernel` in csrc/libtorch_stable/quantization/fused_kernels/fused_silu_mul_block_quant.cu,
+    rewritten to one warp per (token, group): each of the 32 lanes owns EPT = group_size/32
+    contiguous elements, reads `gate`/`up` with one coalesced wide vector load (`InVec`),
+    computes fp32 SiLU(gate)*up in registers, reduces the per-group abs-max with a
+    `__shfl_xor_sync` butterfly (no shared memory, no `__syncthreads`), and writes
+    the quantized group with one wide vector store (`OutVec`). `kWarpsPerBlock = 4`
+    groups per 128-thread block, with the matching `dim3 grid(num_tokens, ceil_div(num_groups,
+    kWarpsPerBlock))` / `dim3 block(kWarpsPerBlock * 32)` launch in the `silu_and_mul_per_block_quant`
+    host function.'
+  source_baseline: "The pre-PR version of this SAME CUDA kernel (`silu_and_mul_per_block_quant_kernel`\
+    \ at base commit 4128605ad4197551a5ae4de08ede38f2348d1eb5 of the same file) \u2014\
+    \ an already-working hand-written CUDA kernel, NOT a PyTorch strawman. It launched\
+    \ one thread block per (token, group) with `dim3 grid(num_tokens, num_groups)`\
+    \ / `dim3 block(group_size)`, did one scalar load per element (`token_input_gate[tid]`,\
+    \ `token_input_up[tid]`), found the per-group abs-max with a `__shared__ float\
+    \ shared_max[group_size]` log2(group_size)-level tree reduction (one `__syncthreads`\
+    \ per level), broadcast the scale through `shared_max[0]` after another `__syncthreads`,\
+    \ and did one scalar store per element. The before/after must be that old CUDA\
+    \ kernel vs the new warp-per-group CUDA kernel. The PyTorch reference `ref_silu_and_mul_per_block_quant`\
+    \ in tests/kernels/core/test_fused_silu_mul_block_quant.py (unfused `F.silu(gate)\
+    \ * up` then `per_token_group_quant_fp8`/`per_token_group_quant_int8`) is only\
+    \ a correctness oracle, not the performance baseline \u2014 output is bit-for-bit\
+    \ identical between old and new kernels."
+  exclusions:
+  - "The host-side launch-geometry change in `silu_and_mul_per_block_quant` (grid/block\
+    \ dims, `__launch_bounds__`, `kWarpsPerBlock` constant) \u2014 inseparable launcher\
+    \ plumbing for this one kernel, not a second variant."
+  - "The added `static_assert(group_size % 32 == 0)` and the `num_groups = hidden_size\
+    \ / group_size` recomputation (replacing `gridDim.y`) \u2014 bookkeeping required\
+    \ by the new mapping."
+  - "The `if (group_idx >= num_groups) return;` warp-uniform bounds guard \u2014 correctness\
+    \ for the packed-warp tail, not an optimization."
+  - "group_size 64 vs 128 (EPT 2 vs 4) and FP16/BF16 x FP8/INT8 dtype combinations\
+    \ \u2014 workload/dtype micro-variations of the same kernel, not separate variants."
+  - "`is_scale_transposed` and `scale_ub` handling \u2014 pre-existing behavior carried\
+    \ over unchanged."
+  - "tests/kernels/core/test_fused_silu_mul_block_quant.py and its `ref_silu_and_mul_per_block_quant`\
+    \ reference \u2014 existing test, not modified by this PR and not a benchmark\
+    \ target."
+architecture: sm80+
+task_format: 1

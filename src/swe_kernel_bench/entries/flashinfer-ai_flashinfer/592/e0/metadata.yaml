@@ -1,0 +1,35 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/592
+repo: flashinfer-ai/flashinfer
+pr_title: 'perf: reduce the read and write of shared memory in the FusedAddRMSNormKernel'
+description: The same fused add + RMSNorm kernel, but staging intermediate x values
+  in a register-resident vec_t<float, VEC_SIZE> and performing a single vectorized
+  store/load to shared memory per iteration, reducing shared-memory instruction count
+  and improving throughput.
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#592
+variant_key: fused_add_rmsnorm_vec_smem
+focus:
+  target: "`FusedAddRMSNormKernel` in include/flashinfer/norm.cuh \u2014 the fused\
+    \ residual-add + RMSNorm kernel, after the PR stages the intermediate `x = input\
+    \ + residual` values through a register-resident `vec_t<float, VEC_SIZE> x_vec`\
+    \ and does one vectorized `x_vec.store(smem + ...)` / `x_vec.load(smem + ...)`\
+    \ per VEC_SIZE elements instead of per-scalar shared-memory accesses."
+  source_baseline: "The pre-PR body of the same `FusedAddRMSNormKernel` in include/flashinfer/norm.cuh\
+    \ (exposed as `flashinfer.fused_add_rmsnorm`), which wrote each `x` into `smem[num_warps\
+    \ + ...+ j]` element-by-element in the first loop and read it back scalar-by-scalar\
+    \ in the second loop. The baseline is this existing hand-written CUDA kernel,\
+    \ NOT a PyTorch reference \u2014 do not build a torch/eager RMSNorm strawman,\
+    \ since the pre-PR kernel is already fast and the whole point is the smem access\
+    \ pattern."
+  exclusions:
+  - "benchmarks/bench_fused_add_rmsnorm.py \u2014 a new benchmark harness, not an\
+    \ optimization."
+  - The unchanged `RMSNormKernel` (non-fused) in include/flashinfer/norm.cuh.
+  - "The `x_vec.fill(0.f)` initializations \u2014 defensive init for the out-of-range\
+    \ tail, not a separate optimization."
+  - The `residual_vec` load/store and `sum_sq` warp/block reduction logic, which are
+    untouched by this PR.
+architecture: sm70+
+task_format: 1

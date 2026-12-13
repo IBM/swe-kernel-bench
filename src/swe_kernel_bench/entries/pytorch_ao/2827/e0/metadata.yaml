@@ -1,0 +1,48 @@
+pr_url: https://github.com/pytorch/ao/pull/2827
+repo: pytorch/ao
+pr_title: '[fp8 blockwise] load 2d chunks for groupwise quant to enable coalesced
+  gmem accesses'
+description: The same Triton kernels rewritten to load 2D chunks of (NUM_GROUPS x
+  BLOCK_SIZE) or (BLOCK_SIZE x NUM_GROUPS), computing per-group amax/scale via axis-wise
+  reductions and storing vectors of reciprocal scales, with grid adjusted by NUM_GROUPS
+  and autotune configs sweeping NUM_GROUPS/num_warps/num_stages to obtain coalesced
+  gmem accesses.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: pytorch/ao#2827 (fp8_blockwise_act_quant_lhs)
+variant_key: fp8_blockwise_act_quant_lhs
+focus:
+  target: '`fp8_blockwise_act_quant_lhs_kernel` (and its launcher `fp8_blockwise_act_quant_lhs`)
+    in torchao/prototype/blockwise_fp8_training/kernels.py, post-PR version: each
+    program loads a 2D (NUM_GROUPS x BLOCK_SIZE) chunk of the row-major input, computes
+    a per-row amax via `tl.max(tl.abs(x), axis=1)` to produce NUM_GROUPS scales of
+    shape (NUM_GROUPS, 1), and writes NUM_GROUPS reciprocal scales at `m_offs[:, None]
+    * s_stride_dim_0 + pid_k * s_stride_dim_1`. Grid becomes (cdiv(M, NUM_GROUPS),
+    cdiv(K, BLOCK_SIZE)). This is fp8 e4m3 quantization with 1x128 (row-wise) scaling
+    groups, scales written column-major.'
+  source_baseline: "The pre-PR version of this same Triton kernel at base commit a8db3a65\
+    \ (torchao/prototype/blockwise_fp8_training/kernels.py): it used `m_offs = pid_m`\
+    \ to load a skinny (1 x BLOCK_SIZE) strip with one program per row, reduced with\
+    \ a scalar `tl.max(tl.abs(x))`, and stored a single scale at `pid_m * s_stride_dim_0\
+    \ + pid_k * s_stride_dim_1` over grid (M, cdiv(K, BLOCK_SIZE)). The BEFORE is\
+    \ therefore an existing hand-written Triton kernel, NOT a PyTorch strawman \u2014\
+    \ do not benchmark against `torch_blockwise_scale_act_quant_lhs`, which is only\
+    \ the in-repo numerical reference used by test_triton_quantize_fp8_act_quant_lhs\
+    \ for correctness checking."
+  exclusions:
+  - "`fp8_blockwise_act_quant_rhs_kernel` \u2014 the column-wise (128x1) sibling variant."
+  - "`fp8_blockwise_act_quant_transposed_lhs_kernel` \u2014 its load/reduce math is\
+    \ unchanged by this PR (only SCALE_BLOCK_SIZE->BLOCK_SIZE / BLOCK_SIZE_K->NUM_GROUPS\
+    \ renames plus comment edits), so it is not a separate optimization."
+  - "The `quant_kernel_configs_with_groups` autotune config list and the removal of\
+    \ `stages in [2,4,6]` from `quant_kernel_configs` \u2014 autotune plumbing for\
+    \ this kernel, not its own variant."
+  - "`triton_fp8_gemm_1x128_128x128_kernel` and `triton_fp8_gemm_1x128_128x1_kernel`\
+    \ \u2014 untouched GEMM kernels."
+  - "`fp8_blockwise_weight_quant_rhs_kernel` and `fp8_blockwise_weight_quant_transposed_rhs_kernel`\
+    \ \u2014 untouched weight-quant kernels."
+  - "benchmarks/prototype/blockwise_fp8_training/bench_linear_fwd_bwd.py \u2014 pure\
+    \ lint/formatting churn and an unused `torch.nn.functional` import removal."
+architecture: sm90+
+task_format: 1

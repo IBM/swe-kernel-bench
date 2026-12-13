@@ -1,0 +1,48 @@
+pr_url: https://github.com/vllm-project/vllm/pull/31246
+repo: vllm-project/vllm
+pr_title: '[Kernel] Add topk_sigmoid kernel'
+description: A fused CUDA kernel (topk_sigmoid) that applies sigmoid to gating logits,
+  optionally adds an e_score_correction_bias for selection, performs top-k expert
+  selection, and optionally renormalizes the returned top-k weights (returning raw
+  unbiased scores).
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#31246 (topk_sigmoid)
+variant_key: topk_sigmoid
+focus:
+  target: 'The sigmoid scoring path of the fused MoE router top-k kernel in csrc/moe/topk_softmax_kernels.cu:
+    the `topkGating` kernel template instantiated with `ScoringFunc SF == SCORING_SIGMOID`
+    (the `row_chunk[ii] = 1.0f / (1.0f + __expf(-row_chunk[ii]))` branch), its `moeSigmoid`
+    + `moeTopK` workspace fallback for non-power-of-2 expert counts, the `topkGatingLauncherHelper`/`topkGatingKernelLauncher`/`dispatch_topk_launch<...,
+    SCORING_SIGMOID>` launch chain, and the new `topk_sigmoid` entry point. Reached
+    from Python via `ops.topk_sigmoid` (vllm/_custom_ops.py) -> `vllm_topk_sigmoid`
+    -> `fused_topk(..., scoring_func="sigmoid")` in vllm/model_executor/layers/fused_moe/router/fused_topk_router.py.
+    Bias must be nullptr/None on this path.'
+  source_baseline: "The pre-PR unbiased sigmoid routing, which had no fused kernel:\
+    \ `fused_topk` asserted softmax-only (`assert scoring_func == \"softmax\"` in\
+    \ FusedTopKRouter, and router_factory.create_fused_moe_router raised \"Only softmax\
+    \ scoring function is supported for non-grouped topk\"), so sigmoid top-k was\
+    \ done either in PyTorch as `torch.sigmoid(gating_output.float())` followed by\
+    \ `torch.topk` plus optional renormalize \u2014 exactly the `torch_topk(..., scoring_func=\"\
+    sigmoid\")` reference added in tests/kernels/moe/test_fused_topk.py and benchmarks/kernels/benchmark_fused_topk.py\
+    \ \u2014 or, for MiniMax-M2, by abusing the existing grouped path (`ops.grouped_topk`\
+    \ / `grouped_topk_fused_kernel` with num_expert_group=1, topk_group=1). The PyTorch\
+    \ sigmoid+topk composition is the intended before; note the grouped-topk kernel\
+    \ is an already-fast CUDA baseline if used instead."
+  exclusions:
+  - "The bias-aware selection path in `topkGating`/`moeTopK` (`bias != nullptr`, `row_chunk_for_choice`,\
+    \ `fused_topk_bias`) \u2014 that is the sibling `topk_bias_selection` variant."
+  - The softmax scoring path (`SCORING_SOFTMAX`), which is only mechanically renamed
+    from `topkGatingSoftmax` to `topkGating` and is not an optimization.
+  - 'The rename/templating refactor itself: `LAUNCH_SOFTMAX` -> `LAUNCH_TOPK`, `softmax_workspace`
+    -> `workspace`, `dispatch_topk_softmax_launch` -> `dispatch_topk_launch`.'
+  - ROCm AITER plumbing in vllm/_aiter_ops.py (`_rocm_aiter_topk_sigmoid_impl`, `rocm_aiter_ops.topk_sigmoid`)
+    and `dispatch_topk_sigmoid_func` dispatch selection.
+  - Torch binding/registration edits in csrc/moe/torch_bindings.cpp and csrc/moe/moe_ops.h.
+  - 'Model and config plumbing: removal of use_grouped_topk/num_expert_group/topk_group
+    in vllm/model_executor/models/minimax_m2.py, RoutingMethodType comment edits in
+    fused_moe/config.py, and router_factory.py validation removal.'
+  - 'Tests and benchmarks: tests/kernels/moe/test_fused_topk.py, tests/model_executor/test_enabled_custom_ops.py,
+    benchmarks/kernels/benchmark_fused_topk.py.'
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,35 @@
+pr_url: https://github.com/pytorch/ao/pull/2894
+repo: pytorch/ao
+pr_title: '[mxfp8 moe training] add triton kernel for blocked swizzled 3d weight scales'
+description: Triton kernel triton_scale_swizzle_per_group_3d that rearranges a 3D
+  E8M0 scale tensor (num_groups, rows, cols) into block-scaled swizzle format using
+  a 3D launch grid (group, row_block, col_block) with 128x4 tiles.
+source_type: pytorch
+target_type: triton
+name: pytorch/ao#2894
+variant_key: triton_mx_block_rearrange_per_group_3d
+focus:
+  target: "`triton_scale_swizzle_per_group_3d` (the `@triton.jit` kernel) and its\
+    \ launcher `triton_mx_block_rearrange_per_group_3d` in torchao/prototype/moe_training/kernels/mxfp8_blocked_scales.py\
+    \ \u2014 converts a 3D (E, N, K//block_size) tensor of E8M0/uint8 mxfp8 weight\
+    \ scales into the cuBLAS block-scaled swizzle (Tmem) layout, with a 3D grid (num_groups,\
+    \ num_row_blocks, num_col_blocks) and per-group base-pointer offsetting via input_stride_dim0/output_stride_dim0."
+  source_baseline: The pre-existing PyTorch reference `torch_to_blocked_per_group_3d`
+    in the same file (torchao/prototype/moe_training/kernels/mxfp8_blocked_scales.py,
+    present before this PR), which loops over the E groups in Python calling `to_blocked(group_scales)`
+    per group and then stacks/reshapes; this is exactly what the PR's own test (test/prototype/moe_training/test_kernels.py::test_mxfp8_per_group_blocked_scales_3d)
+    checks against and what the PR benchmark compares against under torch.compile.
+    The baseline is a high-level PyTorch/torch.compile path, not a hand-written kernel.
+  exclusions:
+  - "The pre-existing 2D path `triton_mx_block_rearrange_per_group_2d` / `triton_scale_swizzle_per_group_2d`\
+    \ \u2014 not modified by this PR except for one added blank line."
+  - "The unrelated 2D dense kernel `triton_mx_block_rearrange` / `triton_scale_swizzle`\
+    \ in torchao/prototype/mx_formats/kernels.py \u2014 the PR only edits its docstring."
+  - "The new test `test_mxfp8_per_group_blocked_scales_3d` in test/prototype/moe_training/test_kernels.py\
+    \ and its added imports \u2014 test plumbing."
+  - "The new benchmark script benchmarks/prototype/moe_training/benchmark_3d_blocked_swizzle_scale_kernels.py\
+    \ \u2014 harness only, not an optimization."
+  - "`compute_per_group_blocked_scale_offsets` and `torch_to_blocked_per_group_2d`\
+    \ \u2014 untouched pre-existing helpers."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,42 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/7068
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[https://nvbugs/5392414] [fix] For release 1.0 cherry pick. Add customized
+  default routing method'
+description: Fused CUDA kernel performing top-k selection over MoE router logits (with
+  optional pre-softmax) for small expert counts (<=128) and small top-k, returning
+  indices and normalized values.
+source_type: cuda
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#7068 (moe_topk_last_dim_fast_path)
+variant_key: moe_topk_last_dim_fast_path
+focus:
+  target: "`moe_topk::moe_topk_kernel` and its launcher `moe_reduce_topk` added to\
+    \ cpp/tensorrt_llm/kernels/topkLastDim.cu \u2014 a warp-per-row top-k over the\
+    \ last dimension using `reduce_topk::reduceTopK`, requiring no workspace. It is\
+    \ selected inside `invokeTopkLastDim` by the new branch `if (inputLength <= 128\
+    \ && k <= 8 && is_largest == true)`."
+  source_baseline: "The pre-PR body of `invokeTopkLastDim` in the same file, which\
+    \ unconditionally called the existing hand-written AIR stable radix top-k `standalone_stable_radix_11bits<T,\
+    \ SizeType32, true>` (which dispatches to `standalone_stable_radix_topk_one_block_`\
+    \ / `standalone_stable_radix_topk_` plus a `cub::DeviceSegmentedSort` pass and\
+    \ a workspace buffer). NOTE: the baseline here is an already-optimized CUDA radix-select\
+    \ kernel, NOT a PyTorch `torch.topk` strawman \u2014 benchmark the new warp kernel\
+    \ against the radix path on the same [batchSize, inputLength] inputs with inputLength\
+    \ <= 128, k <= 8, is_largest=true."
+  exclusions:
+  - "`customMoeRoutingKernel` in customMoeRoutingKernels.cu and the `default_moe_routing_op`\
+    \ softmax+top-k fusion \u2014 a separate variant."
+  - "The `idxT` -> `IdxT` template-parameter renames throughout topkLastDim.cu (`vectorized_process`,\
+    \ `standalone_stable_radix_11bits`, `invokeComputeTopkLastDimWorkspaceSize`) \u2014\
+    \ pure naming refactor."
+  - "Swapping `cub::CountingInputIterator`/`cub::TransformInputIterator` for `thrust::counting_iterator`/`thrust::transform_iterator`\
+    \ in `standalone_stable_radix_topk_` and `standalone_stable_radix_topk_one_block_`\
+    \ \u2014 a CUB deprecation fix on the untouched radix path."
+  - "The shared `reduce_topk::reduceTopK` header cpp/tensorrt_llm/kernels/moeTopKFuncs.cuh\
+    \ \u2014 extracted helper, a dependency rather than the optimization; and the\
+    \ duplicated `nextPowerOfTwo` / `negativeInfinity` helpers, which are launcher\
+    \ plumbing."
+  - "The PDL compile-guard changes in trtllmGenKernels/blockScaleMoe/RoutingKernel.cuh\
+    \ and RoutingLlama4.cu \u2014 unrelated correctness fix."
+architecture: sm80+
+task_format: 1

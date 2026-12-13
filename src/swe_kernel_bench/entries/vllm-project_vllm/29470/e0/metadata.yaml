@@ -1,0 +1,53 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29470
+repo: vllm-project/vllm
+pr_title: '[Performance][DP/EP] Add silu_mul_per_token_group_quant_fp8_colmajor kernel'
+description: Fused Triton kernel silu_mul_per_token_group_quant_fp8_colmajor that
+  computes silu(x[:, :N/2]) * x[:, N/2:] and per-token-group FP8 quantization (with
+  optional UE8M0 scales) writing FP8 outputs and column-major scale tensor in a single
+  pass.
+source_type: cuda+triton
+target_type: triton
+name: vllm-project/vllm#29470
+variant_key: silu_mul_per_token_group_quant_fp8_colmajor
+focus:
+  target: The fused Triton kernel `_silu_mul_per_token_group_quant_fp8_colmajor` and
+    its Python launcher `silu_mul_per_token_group_quant_fp8_colmajor` added to `vllm/model_executor/layers/quantization/utils/fp8_utils.py`.
+    It reads a bf16 [M, N] gate-up activation tensor, computes silu(x[:, :N/2]) *
+    x[:, N/2:], and in the same kernel does per-token group (GROUP_SIZE=128) FP8 (e4m3)
+    quantization, writing an [M, N/2] fp8 output and a column-major [M, (N/2)/128]
+    fp32 scale tensor (optional ue8m0 power-of-two scale rounding). Grid is (M //
+    BLOCK_M, (N/2) // BLOCK_N) with BLOCK_M=8, BLOCK_N=128.
+  source_baseline: 'The pre-PR two-step path this replaces in `DeepGemmExperts.apply`
+    in `vllm/model_executor/layers/fused_moe/deep_gemm_moe.py`: the CUDA activation
+    op `torch.ops._C.silu_and_mul` (via `self.activation(activation, act_out, mm1_out)`)
+    writing a bf16 intermediate, followed by `per_token_group_quant_fp8(act_out, block_shape[1],
+    column_major_scales=True, out_q=quant_out)` which dispatches to the existing Triton
+    kernel `_per_token_group_quant_fp8_colmajor` in fp8_utils.py. NOTE: the baseline
+    is these existing hand-written CUDA + Triton kernels (unfused, with a materialized
+    bf16 intermediate), NOT a naive PyTorch strawman; the PR''s own benchmark `benchmarks/kernels/benchmark_2d_silu_mul_fp8_quant.py`
+    uses exactly this `silu_and_mul` + `_per_token_group_quant_fp8_colmajor` pair
+    as its `REFERENCE` impl.'
+  exclusions:
+  - "The `_resize_cache` reordering / workspace reshaping in `DeepGemmExperts.apply`\
+    \ and `workspace_shapes` (workspace1/workspace2 shape swap) \u2014 a CPU-side\
+    \ launch-ordering and buffer-allocation change with no kernel of its own; not\
+    \ separately benchmarkable."
+  - "Deletion of `warmup_deepgemm_gg_contiguous_kernels` and the `run_once`/tqdm/env\
+    \ imports in deep_gemm_moe.py \u2014 DeepGEMM JIT warmup plumbing, not a compute\
+    \ kernel."
+  - "The `DeepGemmExperts._act_mul_quant` non-silu fallback branch (`self.activation`\
+    \ + `per_token_group_quant_fp8`) \u2014 that is the baseline path kept for other\
+    \ activations, not a new optimization."
+  - "The `m_grouped_fp8_gemm_nt_contiguous` DeepGEMM grouped GEMM calls \u2014 unchanged\
+    \ surrounding kernels."
+  - "New test file `tests/kernels/moe/test_silu_mul_per_token_group_quant_fp8_colmajor.py`\
+    \ and new benchmark script `benchmarks/kernels/benchmark_2d_silu_mul_fp8_quant.py`\
+    \ \u2014 tests/harness only (they may be read to derive shapes and the reference,\
+    \ but are not the optimization)."
+  - "The `use_ue8m0` on/off and BLOCK_M/BLOCK_N tile choices \u2014 workload/config\
+    \ variations of the same kernel, not separate variants."
+architecture: sm90+
+output_layouts:
+- output_index: 1
+  layout: column_major
+task_format: 1

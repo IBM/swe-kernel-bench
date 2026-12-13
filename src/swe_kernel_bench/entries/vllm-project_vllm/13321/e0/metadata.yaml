@@ -1,0 +1,53 @@
+pr_url: https://github.com/vllm-project/vllm/pull/13321
+repo: vllm-project/vllm
+pr_title: '[Kernel] moe wna16 cuda kernel'
+description: A templated CUDA kernel implementing fused MoE weight-only quantized
+  (int4/int8) GEMM with group-wise dequantization, using shared memory for input tiles,
+  per-expert routing via sorted_token_ids/expert_ids, and atomic accumulation into
+  the output.
+source_type: triton
+target_type: cuda
+name: vllm-project/vllm#13321
+variant_key: moe_wna16_gemm
+focus:
+  target: "`moe_wna16_gemm_kernel` in csrc/moe/moe_wna16.cu (with its `run_moe_wna16_gemm`\
+    \ launcher and the `dequant<scalar_t2, bit>` / `ScalarType` helpers in csrc/moe/moe_wna16_utils.h)\
+    \ \u2014 a CUDA fused-MoE weight-only-quantized (INT4/INT8 weights, fp16/bf16\
+    \ activations) grouped GEMM. It reads `sorted_token_ids` / `expert_ids` / `num_tokens_post_pad`\
+    \ from moe_align_block_size, stages a BLOCK_SIZE_M x BLOCK_SIZE_K activation tile\
+    \ into shared memory in a permuted layout matching the dequantized-weight order,\
+    \ dequantizes packed uint32 weights with lop3/prmt tricks, applies per-group scales\
+    \ and zero-points, optionally multiplies by `topk_weights`, and atomicAdds partial\
+    \ results over a 3D (M-block, N-block, K-block) grid."
+  source_baseline: "The pre-PR path in `invoke_fused_moe_kernel` in vllm/model_executor/layers/fused_moe/fused_moe.py,\
+    \ which for `use_int4_w4a16`/`use_int8_w8a16` dispatched to the existing hand-written\
+    \ Triton kernel `fused_moe_kernel_gptq_awq` (added in PR #12185, defined at the\
+    \ top of the same file). The baseline is that already-optimized Triton MoE wna16\
+    \ GEMM \u2014 NOT a naive PyTorch dequant-then-matmul. The new CUDA kernel is\
+    \ selected instead of it when `should_moe_wna16_use_cuda` returns True (bit==4,\
+    \ group_size in {32,64,128}, num_valid_tokens/num_experts <= 6), i.e. the small-batch\
+    \ decode regime; both paths compute the same grouped GEMM over the same aligned\
+    \ token/expert layout, so the Triton kernel is the reference for both correctness\
+    \ and speed."
+  exclusions:
+  - "`get_moe_wna16_block_config` in fused_moe.py \u2014 heuristic block-size selection\
+    \ (BLOCK_SIZE_N/BLOCK_SIZE_K) for both the CUDA and Triton paths; a config/autotune\
+    \ heuristic for this same kernel, not a separate kernel. Its Triton-branch tuning\
+    \ ({32,64} / {64,32}) is a micro-variation of the baseline, not an independent\
+    \ optimization."
+  - "`should_moe_wna16_use_cuda` in fused_moe.py \u2014 dispatch predicate/plumbing\
+    \ choosing CUDA vs Triton."
+  - "`get_default_config` BLOCK_SIZE_M changes for int4_w4a16/int8_w8a16 in fused_moe.py\
+    \ \u2014 config plumbing."
+  - "The `int4_w8a16` -> `int4_w4a16` typo fix in `get_config_dtype_str` and the `N\
+    \ = N * 2` fix in `try_get_optimal_moe_config` \u2014 correctness/config-lookup\
+    \ fixes, not optimizations."
+  - "`moe_wna16_gemm` C++ entry point in csrc/moe/moe_wna16.cu, the declaration in\
+    \ csrc/moe/moe_ops.h, the `m.def`/`m.impl` registration in csrc/moe/torch_bindings.cpp,\
+    \ the Python wrapper `ops.moe_wna16_gemm` in vllm/_custom_ops.py, and the CMakeLists.txt\
+    \ build wiring \u2014 launcher/binding/build plumbing for the single kernel."
+  - "The `bit == 4` vs `bit == 8` and half vs nv_bfloat16 template instantiations,\
+    \ and the GROUPS in {1,2,4,8} specializations in `run_moe_wna16_gemm` \u2014 dtype/tile\
+    \ micro-variations of one kernel; they are workloads, not separate variants."
+architecture: sm80+
+task_format: 1

@@ -1,0 +1,56 @@
+pr_url: https://github.com/sgl-project/sglang/pull/29281
+repo: sgl-project/sglang
+pr_title: '[KDA-Pilot] Add diffusion causal Conv3D cat-pad CUDA fast path for Cosmos3'
+description: Vectorized CUDA kernel that performs the fused cat+pad copy in a single
+  memory-bound pass, using 16-byte vector loads/stores and computing output indices
+  to select from cache_x, x, or zero-pad.
+source_type: triton
+target_type: cuda
+name: sgl-project/sglang#29281
+variant_key: causal_conv3d_cat_pad_cuda
+focus:
+  target: "`cat_pad_flat_kernel` (with its `launch_cat_pad_flat` launcher and the\
+    \ `CausalConv3dCatPadKernel<T>::run` entry point) in python/sglang/jit_kernel/csrc/diffusion/causal_conv3d_cat_pad.cuh\
+    \ \u2014 a native CUDA JIT kernel that materializes `F.pad(torch.cat([cache_x,\
+    \ x], dim=2), (Wl, Wr, Ht, Hb, Dl - cache_t, Dr))` for contiguous 5D NCTHW tensors\
+    \ in one pass. It flattens the NCTHW output, assigns each thread a 16-byte vector\
+    \ (`kVec = 16 / sizeof(T)`) of consecutive W elements, decodes the (b, c, t, h,\
+    \ w) index once per vector and then advances it incrementally across the unrolled\
+    \ inner loop, reads interior elements via `SGLANG_LDG` while writing zeros for\
+    \ pad positions, and stores each vector as a single `uint4`. Exposed to Python\
+    \ as `fused_causal_conv3d_cat_pad_cuda` in python/sglang/jit_kernel/diffusion/causal_conv3d_cat_pad.py."
+  source_baseline: 'The pre-existing hand-written Triton kernel this PR displaces,
+    NOT a PyTorch strawman: `_fused_cat_pad_5d_kernel` / `fused_causal_conv3d_cat_pad`
+    in python/sglang/jit_kernel/diffusion/triton/causal_conv3d_pad.py (path on main
+    after the merge-time rename: python/sglang/kernels/ops/diffusion/layout/causal_conv3d_cat_pad_triton.py).
+    That baseline is already a single fused pass over the same flattened NCTHW output,
+    but it is scalar (one element per lane, `block_size = 256`, no 16-byte vectorization)
+    and does a full index decode plus two masked `tl.load`s (clamped x and cache offsets,
+    combined with `tl.where`) for every element. Both the PR''s own test and benchmark
+    (test/registered/jit/diffusion/test_causal_conv3d_cat_pad.py, test/registered/jit/benchmark/diffusion/bench_causal_conv3d_cat_pad.py)
+    compare CUDA against this Triton path at `atol=0, rtol=0`, so it is the correctness
+    reference as well as the perf baseline. The high-level `F.pad(torch.cat(...))`
+    composition is a fair additional reference point for the semantics, but the speedup
+    claimed by the PR (~2x) is against the Triton kernel, so the Triton kernel is
+    the required BEFORE.'
+  exclusions:
+  - "The `register_custom_op` / `_causal_conv3d_cat_pad_fake_impl` torch.compile plumbing\
+    \ in python/sglang/jit_kernel/diffusion/causal_conv3d_cat_pad.py \u2014 op registration\
+    \ and a meta/fake shape function, no compute."
+  - "The `can_use_fused_causal_conv3d_cat_pad_cuda` eligibility predicate (dtype,\
+    \ 5D, contiguity, `pad_d_right == 0`, symmetric H/W padding, vector-width divisibility)\
+    \ \u2014 a dispatch guard, not an optimization."
+  - "The `fused_causal_conv3d_cat_pad` wrapper and `_causal_conv3d_cat_pad_cuda_failed`\
+    \ try/except Triton fallback in python/sglang/multimodal_gen/runtime/layers/parallel_conv.py\
+    \ \u2014 routing/plumbing."
+  - "The `dynamic: True` -> `dynamic: False` torch.compile flag change in .../model_specific_stages/cosmos3.py\
+    \ \u2014 a compile-config tweak for static Cosmos3 shapes, not a kernel."
+  - "The fp16/bf16 (`uint16_t`) vs fp32 (`uint32_t`) template instantiations of the\
+    \ same kernel \u2014 a dtype micro-variation, i.e. a workload axis rather than\
+    \ a separate variant."
+  - "The 8 traced Cosmos3 shapes in the new test and benchmark files \u2014 workloads\
+    \ for this one kernel, not distinct variants."
+  - "The MIT HAN Lab Kernel Design Agents provenance comment in the .cuh header \u2014\
+    \ a comment."
+architecture: sm80+
+task_format: 1

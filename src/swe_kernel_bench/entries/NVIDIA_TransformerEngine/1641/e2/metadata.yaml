@@ -1,0 +1,58 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/1641
+repo: NVIDIA/TransformerEngine
+pr_title: Enable fp8 primary weights for sub-channel recipe
+description: 'Two CUDA kernels: (1) fp8_block_scaling_compute_partial_amax_kernel
+  computes per-128x128-tile amax over a logical shard [start_offset, start_offset+len)
+  of a 2D tensor using warp shuffle reductions and shared memory; (2) fp8_block_scaling_partial_cast_kernel
+  casts a partial shard of the input tensor to FP8 (E4M3/E5M2) using per-tile scale
+  factors, staging through shared memory and using vectorized stores.'
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TransformerEngine#1641 (fp8_block_scaling_partial_cast)
+variant_key: fp8_block_scaling_partial_cast
+focus:
+  target: "`fp8_block_scaling_partial_cast_kernel` (and its launcher `fp8_block_scaling_partial_cast`)\
+    \ in transformer_engine/pytorch/csrc/extensions/fp8_block_scaling_partial_cast.cu\
+    \ \u2014 casts a contiguous 1D shard [start_offset, start_offset+len) of a 2D\
+    \ fp32/bf16 master weight of logical shape (h, w) into FP8 (E4M3/E5M2), multiplying\
+    \ each element by the per-128x128-block scale read from the 2D `scale` tensor\
+    \ via `scale_stride_h`/`scale_stride_w`. Stages a 128x128 tile through padded\
+    \ shared memory `smem[kTileDim][kTileDim + kNumOutputElemsPerBank]` so the FP8\
+    \ output is written as 4-byte vectorized `Vec<OType,4>` stores, uses a warp `__shfl_down_sync`\
+    \ all-reduce of `skip_store` to early-return whole tiles outside the shard, and\
+    \ deliberately allows stores to spill past the shard boundary (fixed up by the\
+    \ later in-place all-gather) to avoid a per-element range check. Templated on\
+    \ `kWidthAligned` (`w % 128 == 0`) to pick `store_to` vs. the masked `store_to_elts`."
+  source_baseline: "No pre-PR implementation exists for blockwise/sub-channel recipes\
+    \ \u2014 `cast_master_weights_to_fp8` in transformer_engine/pytorch/tensor/utils.py\
+    \ previously raised NotImplementedError for anything that was not delayed or current\
+    \ scaling, so the baseline must be a PyTorch reference for the same math, not\
+    \ an existing hand-written kernel. Build it from the semantics the new `_cast_master_weights_to_fp8_blockwise_scaling`\
+    \ step 4 expresses: take the master-weight shard, view it into the (h, w) logical\
+    \ tensor at `start_offset`, broadcast the (ceil(h/128), ceil(w/128)) `scale` over\
+    \ 128x128 blocks, multiply, and cast to FP8 \u2014 i.e. the same per-block scale-and-cast\
+    \ that `Float8BlockQuantizer.update_quantized` / `Float8BlockwiseQTensor.dequantize`\
+    \ in transformer_engine/pytorch/tensor/float8_blockwise_tensor.py define for 2D\
+    \ block scaling. Correctness of the shard region must match; bytes outside [start_offset,\
+    \ start_offset+len) are intentionally undefined and must not be compared."
+  exclusions:
+  - "`fp8_block_scaling_compute_partial_amax_kernel` and its launcher `fp8_block_scaling_compute_partial_amax`\
+    \ in the same .cu file \u2014 the separate amax-reduction variant."
+  - "The pybind registrations of both entry points in transformer_engine/pytorch/csrc/extensions/pybind.cpp\
+    \ and the declarations in csrc/extensions.h \u2014 plumbing."
+  - "`_cast_master_weights_to_fp8_blockwise_scaling` orchestration in transformer_engine/pytorch/tensor/utils.py\
+    \ (packed amax buffer, `torch.distributed.all_reduce`, `multi_tensor_compute_scale_and_scale_inv`,\
+    \ `update_usage`) \u2014 distributed glue, not the kernel under test."
+  - "The `Float8BlockwiseQTensor` view/reshape forward/backward rewrite in transformer_engine/pytorch/tensor/float8_blockwise_tensor.py\
+    \ \u2014 metadata bookkeeping with no kernel."
+  - "`_create_columnwise` in tensor/_internal/float8_blockwise_tensor_base.py \u2014\
+    \ it only calls the pre-existing `tex.fp8_transpose`, adds no new kernel."
+  - "`replace_raw_data` / `_get_raw_data` Float8BlockwiseQTensor branches in tensor/utils.py\
+    \ and tests/pytorch/distributed/run_cast_master_weights_to_fp8.py \u2014 plumbing."
+  - "New tests `test_view_and_reshape_1D` / `test_view_and_reshape_2D` in tests/pytorch/test_float8blockwisetensor.py\
+    \ and the `fp8_block` recipe option plus 256->256+16 shape changes in the distributed\
+    \ test \u2014 tests only."
+  - "The `kWidthAligned` template specialization and the fp32-vs-bf16 input dtype\
+    \ dispatch \u2014 workload variations of this same kernel, not separate variants."
+architecture: sm90+
+task_format: 1

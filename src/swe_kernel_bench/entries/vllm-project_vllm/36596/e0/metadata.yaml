@@ -1,0 +1,61 @@
+pr_url: https://github.com/vllm-project/vllm/pull/36596
+repo: vllm-project/vllm
+pr_title: '[Perf] add packed recurrent fast path for decode'
+description: "A fused Triton kernel that directly consumes the packed mixed_qkv tensor,\
+  \ computes the gating (softplus/exp/sigmoid) inline, performs the recurrent gated-delta-rule\
+  \ state update, writes the output, and updates the SSM state in-place \u2014 all\
+  \ in one pass for uniform T=1 decode."
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#36596
+variant_key: fused_recurrent_gated_delta_rule_packed_decode
+focus:
+  target: "`fused_recurrent_gated_delta_rule_packed_decode_kernel` (plus its thin\
+    \ launcher/validation wrapper `fused_recurrent_gated_delta_rule_packed_decode`)\
+    \ added in vllm/model_executor/layers/fla/ops/fused_recurrent.py. A Triton kernel\
+    \ specialized for Qwen3Next GDN non-speculative uniform decode (T=1) that reads\
+    \ the packed `mixed_qkv` buffer directly \u2014 slicing q/k/v by pointer arithmetic\
+    \ (`q_off`/`k_off`/`v_off` offsets into a single row of stride `stride_mixed_qkv_tok`)\
+    \ \u2014 and fuses the sigmoid/softplus gating (`g = -exp(A_log) * softplus(a\
+    \ + dt_bias)`, `beta = sigmoid(b)`), optional QK L2-norm, the single-step gated\
+    \ delta-rule state update, in-place SSM state writeback and the output store into\
+    \ one kernel. Grid is `(cdiv(V, BV), B * HV)` with one program per (value block,\
+    \ batch*value-head) and no time loop."
+  source_baseline: "The pre-PR decode path in `Qwen3NextGatedDeltaNet._forward_core`\
+    \ in vllm/model_executor/models/qwen3_next.py, which is NOT a PyTorch strawman:\
+    \ it is (a) `rearrange_mixed_qkv` \u2014 a `torch.split` plus `rearrange`/`.contiguous()`\
+    \ that materializes separate contiguous q/k/v tensors from the packed `mixed_qkv`\
+    \ \u2014 followed by (b) the existing hand-written, already-fast Triton kernel\
+    \ `fused_sigmoid_gating_delta_rule_update_kernel` in vllm/model_executor/layers/fla/ops/fused_sigmoid_gating.py,\
+    \ invoked via `fused_sigmoid_gating_delta_rule_update(...)` with `cu_seqlens=non_spec_query_start_loc[:num_decodes+1]`,\
+    \ plus (c) the trailing `core_attn_out[:num_actual_tokens] = core_attn_out_non_spec.squeeze(0)`\
+    \ copy. The BEFORE must include the q/k/v split/contiguous materialization and\
+    \ the output copy, since eliminating that intermediate memory traffic is the optimization;\
+    \ benchmarking the new kernel against a naive PyTorch gated-delta-rule loop would\
+    \ be wrong. The in-repo correctness reference is tests/kernels/test_fused_recurrent_packed_decode.py,\
+    \ which checks the packed kernel against `fused_recurrent_gated_delta_rule` with\
+    \ explicitly materialized q/k/v and explicit gating math."
+  exclusions:
+  - "The `VLLM_ENABLE_FLA_PACKED_RECURRENT_DECODE` env flag added in vllm/envs.py\
+    \ \u2014 feature gating/plumbing, not a benchmarkable optimization."
+  - "The `_forward_core_decode_non_spec` dispatch method and the `attn_metadata.spec_sequence_masks\
+    \ is None and num_prefills == 0 and num_decodes > 0` guard in vllm/model_executor/models/qwen3_next.py\
+    \ \u2014 model-level routing that selects the kernel, not a separate kernel."
+  - "The `causal_conv1d_update` call inside `_forward_core_decode_non_spec` \u2014\
+    \ an unchanged pre-existing kernel that is merely re-called on the new path; not\
+    \ modified or fused by this PR."
+  - "The export plumbing in vllm/model_executor/layers/fla/ops/__init__.py \u2014\
+    \ re-export only."
+  - "The new test file tests/kernels/test_fused_recurrent_packed_decode.py \u2014\
+    \ correctness test, usable as a reference but not itself a variant."
+  - "The removed `\"\"\"Core attention computation (called by custom op).\"\"\"` docstring\
+    \ in `_forward_core` \u2014 cosmetic."
+  - "The launcher's `BK = next_power_of_2(K)` / `BV = min(next_power_of_2(V), 32)`\
+    \ / `num_warps=1` / `num_stages=3` config choices and the argument-validation\
+    \ `raise ValueError` block \u2014 tuning and guardrails for the single kernel,\
+    \ i.e. workload knobs rather than distinct variants."
+  - "The speculative-decode and prefill branches of `_forward_core` (`fused_sigmoid_gating_delta_rule_update`\
+    \ spec path, `causal_conv1d_fn`, `chunk_gated_delta_rule`) \u2014 untouched by\
+    \ this PR."
+architecture: sm80+
+task_format: 1

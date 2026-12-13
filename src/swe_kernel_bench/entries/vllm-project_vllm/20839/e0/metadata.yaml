@@ -1,0 +1,52 @@
+pr_url: https://github.com/vllm-project/vllm/pull/20839
+repo: vllm-project/vllm
+pr_title: '[Model] Replace Mamba2 RMSNorm Gated with Fused Triton Kernel'
+description: A single fused Triton kernel that computes silu-gating followed by RMSNorm
+  (with optional bias, group_size, and norm_before_gate ordering) in one pass per
+  row
+source_type: cuda
+target_type: triton
+name: vllm-project/vllm#20839
+variant_key: rms_norm_gated
+focus:
+  target: The fused gated RMSNorm Triton kernel `_layer_norm_fwd_1pass_kernel` added
+    in vllm/model_executor/layers/mamba/ops/layernorm_gated.py, driven by its launcher
+    `_layer_norm_fwd` and public entry point `rms_norm_gated(x, weight, bias=None,
+    z=gate, eps, norm_before_gate=False)`. In one pass over the row it loads x and
+    the gate z, applies the SiLU gate (x *= z * sigmoid(z)) in fp32, computes the
+    sum of squares / rstd, and writes x_hat * w, replacing a multi-pass sequence of
+    separate elementwise and norm launches. Only the RMSNorm path used by Mamba2 matters
+    (IS_RMS_NORM=True, NORM_BEFORE_GATE=False, HAS_Z=True, HAS_BIAS=False).
+  source_baseline: 'The pre-PR `Mixer2RMSNormGated.forward_cuda` body in vllm/model_executor/layers/mamba/mamba_mixer2.py
+    (as of base commit a6c7fb8). This baseline is a HYBRID, not a pure-PyTorch strawman:
+    it materializes the gated activation in PyTorch with `y = x * nn.functional.silu(gate.to(torch.float32))`,
+    casts back to x.dtype, and then calls the ALREADY-OPTIMIZED existing CUDA custom
+    op `ops.rms_norm(out, y.to(x.dtype), self.weight.data, self.variance_epsilon)`
+    from vllm._custom_ops. The win being measured is fusion (removing the extra full-tensor
+    reads/writes and the separate kernel launches for the gate), not replacing an
+    unoptimized reference. Do NOT benchmark against `forward_native` (the pure-PyTorch
+    pow/mean/rsqrt path) as the baseline: that path is only taken for the TP/multi-group
+    cases this PR does not touch, and using it would overstate the speedup.'
+  exclusions:
+  - "The call-site plumbing in `Mixer2RMSNormGated.forward_cuda` (import of rms_norm_gated\
+    \ and the dispatch edit) \u2014 one-line rewiring for the single kernel, not a\
+    \ separate optimization."
+  - "The changed dispatch predicate `((self.n_groups % self.tp_size) != 0) or self.n_groups\
+    \ != 1` that decides when to fall back to `forward_native` \u2014 a guard/condition\
+    \ change, not a benchmarkable kernel."
+  - "The `forward_native` PyTorch fallback (TP>1 and n_groups>1 branches, including\
+    \ tensor_model_parallel_all_reduce/all_gather) \u2014 unchanged by this PR and\
+    \ not the baseline for the fast path."
+  - "The non-RMSNorm LayerNorm branch of the kernel (`IS_RMS_NORM=False`: Mean computation\
+    \ and mean subtraction) \u2014 dead code for vLLM, which only calls with is_rms_norm=True."
+  - "The `NORM_BEFORE_GATE=True` branch and the `HAS_BIAS=True` branch \u2014 upstream\
+    \ mamba_ssm generality never exercised from vLLM (call site passes norm_before_gate=False,\
+    \ bias=None); a config micro-variation, not a distinct variant."
+  - "The multi-group `group_size`/`ngroups` grid dimension and the returned `mean`/`rstd`\
+    \ tensors \u2014 unused auxiliary outputs/config for the ngroups==1 path this\
+    \ PR enables."
+  - "The `num_warps`/`BLOCK_N` heuristics and the MAX_FUSED_SIZE 64KB guard in `_layer_norm_fwd`\
+    \ \u2014 launch configuration for the same kernel, i.e. a workload knob rather\
+    \ than a variant."
+architecture: sm70+
+task_format: 1

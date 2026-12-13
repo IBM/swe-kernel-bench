@@ -1,0 +1,43 @@
+pr_url: https://github.com/sgl-project/sglang/pull/17305
+repo: sgl-project/sglang
+pr_title: '[Diffusion] Apply qknorm to flux2 and apply lightx2v rms_norm_one_pass
+  kernel(without residual)'
+description: A tiled one-pass Triton RMSNorm kernel (_rms_norm_tiled_onepass) that
+  computes mean-square, rsqrt, and weight multiplication in a single pass over the
+  last dimension, optimized for small hidden dims (<=128).
+source_type: cuda
+target_type: triton
+name: sgl-project/sglang#17305
+variant_key: triton_one_pass_rms_norm
+focus:
+  target: '`_rms_norm_tiled_onepass` Triton kernel and its `triton_one_pass_rms_norm`
+    launcher, added in python/sglang/multimodal_gen/runtime/layers/triton_ops.py.
+    A tiled one-pass RMSNorm (no residual) that processes BLOCK_SIZE_SEQ rows x BLOCK_SIZE_DIM
+    = next_power_of_2(DIM) columns per program, computing mean-square, rsqrt and the
+    weighted store in a single load of x. It is selected in `RMSNorm.forward_cuda`
+    (layers/layernorm.py) when `x.shape[-1] <= 128`.'
+  source_baseline: 'The pre-PR branch of `RMSNorm.forward_cuda` in python/sglang/multimodal_gen/runtime/layers/layernorm.py,
+    which unconditionally called `out = rmsnorm(x, self.weight.data, self.variance_epsilon)`.
+    IMPORTANT: that `rmsnorm` is the existing hand-written CUDA/JIT RMSNorm kernel
+    imported `from sgl_kernel import fused_add_rmsnorm, rmsnorm`, i.e. the baseline
+    is an already-fast custom kernel, NOT a PyTorch strawman. The PR''s own micro-benchmark
+    compares against `flashinfer.norm.rmsnorm` and `F.rms_norm`; `F.rms_norm`/a torch
+    reference is acceptable only as an additional correctness reference, not as the
+    performance baseline. The win comes from the small-hidden-size regime (head_dim
+    32/64/128 with many rows), where the per-row CUDA kernel is launch/occupancy bound
+    and the tiled Triton kernel is ~3-6x faster.'
+  exclusions:
+  - "The flux_2.py fused QK-norm adoption in `FluxAttention.forward` (models/dits/flux_2.py)\
+    \ \u2014 call-site rewiring to the pre-existing `apply_qk_norm` / `fused_inplace_qknorm`\
+    \ kernel, which this PR does not implement; not a new kernel."
+  - "`apply_qk_norm` and `can_use_fused_inplace_qknorm` / `fused_inplace_qknorm` \u2014\
+    \ pre-existing helpers and CUDA kernel, unchanged by this diff."
+  - "The `x.shape[-1] <= 128` dispatch threshold in `RMSNorm.forward_cuda` \u2014\
+    \ launcher/heuristic plumbing for this same kernel, not a separate variant."
+  - "The residual / `fused_add_rmsnorm` path and `rms_norm_fn` / `forward_triton`\
+    \ in layernorm.py \u2014 untouched; the new kernel handles the no-residual case\
+    \ only."
+  - "The `encoder_query`/`encoder_key` (added_kv_proj_dim) copy of the same QK-norm\
+    \ branch in flux_2.py \u2014 a duplicate of excluded call-site plumbing."
+architecture: sm80+
+task_format: 1

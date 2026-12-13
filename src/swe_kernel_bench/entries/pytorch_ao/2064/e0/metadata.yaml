@@ -1,0 +1,50 @@
+pr_url: https://github.com/pytorch/ao/pull/2064
+repo: pytorch/ao
+pr_title: '[scaled grouped mm] add triton kernels for float8 rowwise quantization
+  with per-group/jagged scales'
+description: 'Two Triton kernels that fuse jagged float8 quantization across all groups:
+  one for row-major tensors with per-group rowwise scales, and one for column-major
+  tensors with per-group colwise scales, parallelizing over rows/cols and groups in
+  a single launch'
+source_type: pytorch
+target_type: triton
+name: pytorch/ao#2064 (fp8_row_major_jagged_rowwise_scales)
+variant_key: fp8_row_major_jagged_rowwise_scales
+focus:
+  target: '`_triton_fp8_row_major_jagged_rowwise_scales` (the `@triton.jit` kernel)
+    plus its thin launcher wrapper `triton_fp8_row_major_jagged_rowwise_scales` in
+    torchao/prototype/scaled_grouped_mm/kernels/jagged_float8_scales.py. Single fused
+    Triton kernel that, for a row-major 2D bf16/fp32 input and a 1D `offsets` tensor
+    giving per-group end column indices, computes per-group rowwise amax (max |x|
+    over the columns belonging to each group), derives float8 scales (optionally rounded
+    down to a power of 2 via exp2(floor(log2))), applies them, and writes the saturated
+    float8 output in row-major layout plus a scales buffer of shape (M * n_groups,).
+    Grid is (cdiv(M, BLOCK_SIZE_ROWS), n_groups); amax pass and quantize pass are
+    two loops over column blocks inside the same kernel.'
+  source_baseline: "The pre-PR pure-PyTorch implementation `_to_2d_jagged_float8_tensor_rowwise`\
+    \ in torchao/prototype/scaled_grouped_mm/scaled_grouped_mm.py (present at base\
+    \ commit a61e302, unchanged by this PR and kept as the reference). It is NOT an\
+    \ existing fast kernel: it loops on the host over `offs.tolist()` (forcing a host-device\
+    \ sync), slices `x[:, start_idx:end_idx]` per group, calls `tensor_to_scale(...,\
+    \ ScalingGranularity.AXISWISE, axiswise_dim=-1)` and `to_fp8_saturated` per group,\
+    \ and writes each slice back \u2014 i.e. one set of scaling kernels launched per\
+    \ group. This exact function is what the PR's own benchmark (kernels/benchmark.py,\
+    \ `run_torch`, wrapped in torch.compile) and unit test (kernels/test_jagged_float8_scales.py::test_row_major_with_jagged_rowwise_scales)\
+    \ compare against."
+  exclusions:
+  - "`_triton_fp8_col_major_jagged_colwise_scales` / `triton_fp8_col_major_jagged_colwise_scales`\
+    \ and its reference `_to_2d_jagged_float8_tensor_colwise` \u2014 the sibling variant,\
+    \ different layout, axis and grid."
+  - "kernels/benchmark.py \u2014 the PR's own timing harness; it benchmarks both kernels\
+    \ together and is not part of the optimization."
+  - "kernels/test_jagged_float8_scales.py and the license-header-only change to test_scaled_grouped_mm.py\
+    \ \u2014 tests/docs."
+  - "Moving `_is_column_major` from scaled_grouped_mm.py into the new torchao/prototype/scaled_grouped_mm/utils.py,\
+    \ and the new empty kernels/__init__.py \u2014 plumbing."
+  - "Changing the `out_dtype` default of `_scaled_grouped_mm`/`forward` from `None`\
+    \ to `torch.bfloat16` \u2014 unrelated default change, not an optimization."
+  - "The autotune config list `kernel_configs_2D` (BLOCK_SIZE_ROWS/COLS in {128, 256})\
+    \ \u2014 tile-size micro-variations of this same kernel, i.e. workloads/config,\
+    \ not a separate variant."
+architecture: sm90+
+task_format: 1

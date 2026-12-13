@@ -1,0 +1,49 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2301
+repo: flashinfer-ai/flashinfer
+pr_title: Selective State Update kernel (mamba)
+description: 'Two CUDA kernels implementing the Mamba selective state update (generation
+  phase): a pre-Hopper kernel using vectorized loads, and a producer-consumer kernel
+  for Hopper+ that uses TMA. Computes state update with A, B, C, D matrices, dt (with
+  optional softplus and bias), and optional z gating.'
+source_type: triton
+target_type: cuda
+name: flashinfer-ai/flashinfer#2301 (selective_state_update_producer_consumer_sm90)
+variant_key: selective_state_update_producer_consumer_sm90
+focus:
+  target: "`selective_state_update_kernel_producer_consumer_vertical` in include/flashinfer/mamba/selective_state_update.cuh\
+    \ \u2014 the Hopper+ (SM90+) warp-specialized Mamba selective_state_update kernel.\
+    \ Grid (batch, nheads), block (32, 1+consumerWarps=5): one producer warp streams\
+    \ rowsPerStage=16 rows of the state tile with TMA (`cde::cp_async_bulk_tensor_2d_global_to_shared`\
+    \ / `..._shared_to_global`) through a numStages=3 circular shared-memory buffer\
+    \ (`SharedStorage`) synchronized by `cuda::barrier` mbarriers (bar_empty/bar_full/bar_consumers,\
+    \ `cuda::device::barrier_arrive_tx`), while 4 consumer warps prefetch x/z/B/C\
+    \ into SMEM, do the fp32 recurrence new_state = state*exp(A*dt) + (B*dt)*x, warpReduceSum\
+    \ out += new_state*C, and apply D and SiLU(z). Built via `gen_selective_state_update_sm90_module`\
+    \ with -DFLASHINFER_MAMBA_ENABLE_SM90 and its TMA descriptor from `tma::createTensorMap`\
+    \ in include/flashinfer/mamba/create_tensor_map.cuh; reached on the sm_major >=\
+    \ 9 branch of `invokeSelectiveStateUpdate`."
+  source_baseline: "The Triton reference `selective_state_update_triton` / `_selective_scan_update_kernel`\
+    \ added in tests/mamba/selective_state_update_triton.py \u2014 the TRT-LLM-style\
+    \ Triton implementation this PR replaces and the reference the SM90 kernel is\
+    \ validated against in tests/mamba/test_selective_state_update.py. Optionally\
+    \ the sibling `selective_state_update_kernel_simple` may serve as a second (already-fast\
+    \ CUDA) reference point, but the PR's own speedup claim is against the Triton\
+    \ path; do not invent a different strawman."
+  exclusions:
+  - "`selective_state_update_kernel_simple` \u2014 the pre-Hopper vectorized-load\
+    \ kernel, a separate variant."
+  - 'Plumbing: csrc/selective_state_update.cu and csrc/flashinfer_mamba_binding.cu
+    bindings, flashinfer/mamba/selective_state_update.py wrapper, register_custom_op/register_fake_op,
+    flashinfer/jit/mamba/* JitSpecs, flashinfer/__init__.py and flashinfer/aot.py
+    registration.'
+  - Backend selection by compute capability (`get_selective_state_update_module`,
+    `GetCudaComputeCapability` dispatch) and the module @functools.cache.
+  - "Dtype/shape conversion helpers in include/flashinfer/mamba/conversion.cuh (toFloat/convertAndStore)\
+    \ \u2014 support code, not an optimization."
+  - "FLASHINFER_CHECK alignment/divisibility guards and the DIM 64/128 x dstate 64/128/256\
+    \ template dispatch, plus numStages/rowsPerStage/consumerWarps constants \u2014\
+    \ micro-variations, not separate variants."
+  - 'Tests: tests/mamba/test_selective_state_update.py, tests/mamba/__init__.py, and
+    the Triton file itself as a deliverable.'
+architecture: sm90+
+task_format: 1

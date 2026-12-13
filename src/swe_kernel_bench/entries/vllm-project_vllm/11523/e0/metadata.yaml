@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/11523
+repo: vllm-project/vllm
+pr_title: '[Model] [Quantization] Support deepseek_v3 w8a8 fp8 block-wise quantization'
+description: Triton kernels for (1) per-token-group FP8 quantization and (2) W8A8
+  block-wise FP8 GEMM, used for DeepSeek-V3 block-wise FP8 quantization; also extends
+  the fused_moe Triton kernel to support block-wise FP8 scales.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#11523 (w8a8_block_fp8_matmul)
+variant_key: w8a8_block_fp8_matmul
+focus:
+  target: "`_w8a8_block_fp8_matmul` Triton kernel and its `w8a8_block_fp8_matmul`\
+    \ launcher in vllm/model_executor/layers/quantization/utils/fp8_utils.py (new\
+    \ file) \u2014 an fp8 W8A8 GEMM where activations carry per-token-group scales\
+    \ (`As`, shape [M, K/block_k]) and weights carry per-[block_n, block_k] block\
+    \ scales (`Bs`), applied per K-block inside the accumulation loop."
+  source_baseline: "The native-PyTorch tiled reference `native_w8a8_block_fp8_matmul`\
+    \ added in tests/kernels/test_block_fp8.py, which this kernel is checked against:\
+    \ it upcasts A and B to fp32 and loops over n_tiles x k_tiles doing `torch.matmul(a,\
+    \ b.t()) * (As_tile * Bs[j][i])` and accumulating into C. There is no pre-PR block-wise\
+    \ fp8 GEMM in vLLM \u2014 before this PR fp8 linear went through per-tensor/per-channel\
+    \ `apply_fp8_linear`, so the baseline is the high-level block-wise reference,\
+    \ not an existing fast kernel."
+  exclusions:
+  - "`_per_token_group_quant_fp8` / `per_token_group_quant_fp8` in fp8_utils.py \u2014\
+    \ a separate variant (the activation quantization kernel)."
+  - "The block-wise branch of `fused_moe_kernel` in fused_moe.py \u2014 a separate\
+    \ variant."
+  - '`apply_w8a8_block_fp8_linear` wrapper in fp8_utils.py: plumbing that just chains
+    quant + matmul + bias.'
+  - '`input_to_float8` and `block_quant_to_tensor_quant` helpers in fp8_utils.py:
+    unused conversion utilities, not a benchmarked path.'
+  - 'Fp8LinearMethod/Fp8MoEMethod changes in quantization/fp8.py (weight_block_size
+    config, `weight_scale_inv` parameters, create_weights/process_weights_after_loading
+    guards): weight-loading and config plumbing.'
+  - '`BlockQuantScaleParameter` in vllm/model_executor/parameter.py, `FusedMoeWeightScaleSupported.BLOCK`
+    in fused_moe/layer.py, linear.py loader changes, and vllm/config.py edits: plumbing.'
+  - 'tests/kernels/test_block_fp8.py itself and micro-variations of block_size/BLOCK_SIZE_M
+    heuristics: workloads, not variants.'
+architecture: sm90+
+task_format: 1

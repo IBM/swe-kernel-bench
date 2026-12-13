@@ -1,0 +1,45 @@
+pr_url: https://github.com/sgl-project/sglang/pull/23938
+repo: sgl-project/sglang
+pr_title: Optimize large GroupNorm SiLU apply
+description: A Triton apply-stage kernel for chunked GroupNorm+SiLU where each program
+  covers a single channel, loading scalar weight/bias once and applying normalize
+  + affine + SiLU across aligned chunked rows.
+source_type: triton
+target_type: triton
+name: sgl-project/sglang#23938
+variant_key: group_norm_apply_scalar_affine
+focus:
+  target: "`_group_norm_apply_scalar_affine_kernel` in python/sglang/jit_kernel/diffusion/triton/group_norm_silu.py\
+    \ \u2014 the new Triton apply-stage kernel (normalize + affine + SiLU) for the\
+    \ chunked GroupNorm-SiLU path. Each program's chunk lies entirely inside one channel,\
+    \ so it derives `channel_id = chunk_start // spatial_size` once and loads `weight`/`bias`\
+    \ as two scalars outside the loop, eliminating the per-element `idx // spatial_size`\
+    \ division and the per-block masked vector gathers of weight/bias. Selected in\
+    \ `_launch_chunked` when `spatial_size % _CHUNK_SIZE == 0 and chunks_per_row >=\
+    \ 64` (launched with num_warps=4)."
+  source_baseline: "The pre-PR `_group_norm_apply_kernel` in the same file (present\
+    \ at origin/main 144038fba and still kept as the fallback branch of `_launch_chunked`)\
+    \ \u2014 an ALREADY-FAST hand-written Triton kernel, NOT a PyTorch reference.\
+    \ It computes `channel_offsets = weight_group_offset + idx // spatial_size` and\
+    \ does masked vector `tl.load` of weight and bias on every block of the inner\
+    \ loop. Before/after must compare these two Triton apply kernels on the same chunked\
+    \ launch geometry (rows x chunks_per_row grid, same BLOCK_SIZE/BLOCKS_PER_PROGRAM,\
+    \ same precomputed `stats` mean/rstd buffer). The PR's own measurement is apply-stage\
+    \ 255.17us -> 178.08us on H200 at shape 1x128x20x256x256 BF16."
+  exclusions:
+  - "`_group_norm_silu_native` (`F.silu(F.group_norm(...))`) \u2014 do NOT use this\
+    \ ~4716us PyTorch path as the baseline; it is a 16x-slower strawman, not what\
+    \ this PR optimizes."
+  - "The mean/variance statistics kernels earlier in group_norm_silu.py (partial-sum\
+    \ kernel and the `stats_ptr` mean/rstd finalize kernel) \u2014 untouched by this\
+    \ PR; treat the stats buffer as given input."
+  - "The new benchmark/profiling helper file python/sglang/jit_kernel/benchmark/diffusion/bench_group_norm_silu.py\
+    \ \u2014 test/bench harness plumbing, not a kernel."
+  - "The `if/else` dispatch condition added in `_launch_chunked` and its `register_cuda_ci`\
+    \ registration \u2014 launcher plumbing for the single kernel above."
+  - "The `num_warps=8` -> `num_warps=4` change on the new launch \u2014 a tuning micro-variation\
+    \ of the same kernel, not a separate variant."
+  - "The non-chunked / small-shape code path of `triton_group_norm_silu` and `_can_use_triton_group_norm_silu`\
+    \ \u2014 unchanged by this PR."
+architecture: sm80+
+task_format: 1

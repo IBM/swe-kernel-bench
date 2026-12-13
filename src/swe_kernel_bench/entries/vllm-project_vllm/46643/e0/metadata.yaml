@@ -1,0 +1,52 @@
+pr_url: https://github.com/vllm-project/vllm/pull/46643
+repo: vllm-project/vllm
+pr_title: '[Kernel] Vectorized fp32 `moe_sum` reduction and support any topk'
+description: "A new unified moe_sum implementation: a 16-byte-vectorized kernel (vec_n_t\
+  \ packs, 8 elems for bf16/fp16, 4 for fp32) with grid-stride loop over token\xD7\
+  vector pairs, fp32 accumulators, compile-time-unrolled topk 1/2/4/6/8/9 plus a runtime-topk\
+  \ variant, stride-aware addressing for non-contiguous inputs, and a scalar strided\
+  \ fallback for unaligned/non-divisible hidden dims."
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#46643
+variant_key: moe_sum_vec_fp32
+focus:
+  target: 'The rewritten `moe_sum` reduction in `csrc/libtorch_stable/moe/moe_align_sum_kernels.cu`:
+    the 16B-vectorized, fp32-accumulating `vllm::moe::moe_sum_vec_kernel<scalar_t,
+    TOPK>` (compile-time topk 1/2/4/6/8/9) together with its `moe_sum_vec_dynamic_kernel`
+    runtime-topk sibling, the `moe_sum_scalar_kernel` stride-aware fallback, and the
+    `moe_sum(input, output)` host dispatch that picks between them via the `can_vec`
+    alignment/stride guard. Sums input [num_tokens, topk, hidden] over the topk axis
+    into output [num_tokens, hidden].'
+  source_baseline: "The pre-PR `moe_sum` in the same file: a hand-written CUDA kernel\
+    \ `moe_sum_kernel<scalar_t, TOPK>` specialized only for topk 2/3/4 (one block\
+    \ per token, grid-stride over hidden, scalar VLLM_LDG loads, bf16/fp16 accumulation),\
+    \ with a `default:` branch falling through to `torch::stable::sum_out(output,\
+    \ input, dim=1)` (i.e. ATen's generic reduction) for every other topk including\
+    \ the topk=8 MoE case the PR targets. The baseline is therefore existing hand-written\
+    \ CUDA for topk<=4 and an ATen reduction for topk>4 \u2014 not a from-scratch\
+    \ PyTorch strawman. The in-repo numerical reference is `input.float().sum(dim=1).to(dtype)`\
+    \ as used by `tests/kernels/moe/test_moe.py::test_moe_sum`."
+  exclusions:
+  - '`moe_sum_scalar_kernel` must not be carved out as its own variant: it is the
+    correctness fallback for unaligned / non-contiguous-hidden inputs selected by
+    the same `can_vec` guard, not an independently selectable optimization.'
+  - '`moe_sum_vec_dynamic_kernel` must not be carved out as its own variant: it is
+    the identical vectorized algorithm with topk as a runtime loop bound instead of
+    a template parameter (a micro-variation of the same kernel).'
+  - The per-topk `LAUNCH_MOE_SUM_VEC` switch arms (1/2/4/6/8/9) are workloads of one
+    kernel, not variants.
+  - 'The other kernels in `moe_align_sum_kernels.cu` left untouched by this PR: `moe_align_block_size_kernel`,
+    `count_and_sort_expert_tokens_kernel`, `batched_moe_align_block_size`, `moe_lora_align_block_size`.'
+  - "The `STD_TORCH_CHECK(output.is_contiguous(), ...)` guard and the stride plumbing\
+    \ (`input.stride(0/1/2)`) \u2014 validation/plumbing around the single kernel."
+  - The new `#include "libtorch_stable/quantization/vectorization.cuh"` (reuse of
+    the existing `vllm::vec_n_t` pack type, not new code).
+  - "Test changes in `tests/kernels/moe/test_moe.py` (`test_moe_sum` topk=8 and `layout`\
+    \ contig/transpose/slice parametrization, fp32 expected value) \u2014 tests, not\
+    \ an optimization."
+  - The `routed_scaling_factor` fusion explicitly deferred to a follow-up PR; it is
+    not in this diff.
+architecture: sm80+
+task_format: 1

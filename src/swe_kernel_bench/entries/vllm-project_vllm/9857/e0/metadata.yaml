@@ -1,0 +1,42 @@
+pr_url: https://github.com/vllm-project/vllm/pull/9857
+repo: vllm-project/vllm
+pr_title: '[Kernel][Triton] Add Triton implementation for scaled_mm_triton to support
+  fp8 and int8 SmoothQuant, symmetric case'
+description: 'Triton GEMM kernel for int8/fp8 SmoothQuant symmetric quantization:
+  computes A@B with per-row/per-tensor scales on A and B, optional bias, and configurable
+  accumulator dtype.'
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#9857
+variant_key: triton_scaled_mm
+focus:
+  target: "`scaled_mm_kernel` (Triton JIT kernel) and its `triton_scaled_mm` launcher\
+    \ in vllm/model_executor/layers/quantization/compressed_tensors/triton_scaled_mm.py\
+    \ \u2014 a fused int8/fp8 GEMM that accumulates in int32/fp32, applies per-token\
+    \ (scale_a, [M,1] or [1,1]) and per-channel (scale_b, [N,1] or [1,1]) symmetric\
+    \ dequant scales, casts to out_dtype and optionally adds bias."
+  source_baseline: "The PyTorch reference `scaled_mm_torch` added in tests/kernels/test_triton_scaled_mm.py:\
+    \ `torch.mm(a.float(), b.float())` followed by `scale_a * out`, `scale_b.T * out`,\
+    \ cast to out_dtype, then `+ bias`. Before this PR there was no ROCm-capable scaled_mm\
+    \ path at all \u2014 `cutlass_scaled_mm` in vllm/_custom_ops.py only dispatched\
+    \ to the CUTLASS CUDA op `torch.ops._C.cutlass_scaled_mm`, so the unfused upcast-mm-scale\
+    \ sequence is the correct BEFORE. Do NOT benchmark against the CUTLASS kernel\
+    \ as the baseline."
+  exclusions:
+  - "The ROCm dispatch hook added to `cutlass_scaled_mm` in vllm/_custom_ops.py (an\
+    \ `importlib.import_module` + `current_platform.is_rocm()` branch) \u2014 plumbing,\
+    \ not an optimization."
+  - "The unchanged CUTLASS path `torch.ops._C.cutlass_scaled_mm` \u2014 pre-existing\
+    \ kernel, not touched by this PR."
+  - "tests/kernels/test_triton_scaled_mm.py test harness itself (`get_8bit_types`,\
+    \ pytest parametrization, `assert_close`) \u2014 only `scaled_mm_torch` is reused\
+    \ as the reference."
+  - "The `is_weak_contiguous` stride assertion helper and the shape/dtype `assert`s\
+    \ in `triton_scaled_mm` \u2014 input validation."
+  - "The `block_size_m/n/k` defaults of 32 and the `BLOCK_SIZE_SCALE_A`/`BLOCK_SIZE_SCALE_B`\
+    \ scalar-vs-vector scale specialization \u2014 tile/config micro-variations and\
+    \ workload axes of the same kernel, not separate variants."
+  - "The int64 offset casts added to avoid int32 overflow on large tensors \u2014\
+    \ a correctness fix inside the same kernel."
+architecture: sm90+
+task_format: 1

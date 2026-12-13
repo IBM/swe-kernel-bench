@@ -1,0 +1,42 @@
+pr_url: https://github.com/vllm-project/vllm/pull/23791
+repo: vllm-project/vllm
+pr_title: '[Kernel] cuda kernels for upcoming decode context parallel feature'
+description: 'Two CUDA kernels supporting decode context parallelism: (1) cp_fused_concat_and_cache_mla
+  fuses token selection via indices with concat-and-cache of kv_c and k_pe into the
+  MLA kv-cache with optional FP8 conversion; (2) cp_gather_cache gathers per-sequence
+  tokens from a paged kv-cache into a contiguous destination using a block table,
+  cumulative seq lens, and optional per-batch seq_starts offsets not necessarily aligned
+  to block_size.'
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#23791 (cp_gather_cache)
+variant_key: cp_gather_cache
+focus:
+  target: '`vllm::cp_gather_cache` kernel in csrc/cache_kernels.cu (launched via the
+    `cp_gather_cache` host function and `CALL_CP_GATHER_CACHE` macro, exposed as `ops.cp_gather_cache`
+    in vllm/_custom_ops.py). Gathers paged cache blocks into a contiguous `dst` [TOT_TOKENS,
+    ENTRY_SIZE], splitting work token-wise over gridDim.y and allowing `seq_starts`
+    that is not a multiple of block_size by tracking `offset_div`/`offset` per token.'
+  source_baseline: "The PyTorch reference the new test checks it against in tests/kernels/attention/test_cache.py::test_cp_gather_cache_mla\
+    \ \u2014 per-batch block indexing of `src_cache[blocks[i]]` plus the partial-block\
+    \ slice `src_cache[blocks[-1], :remaining, :]`, concatenated with `torch.cat`.\
+    \ The closely related pre-PR CUDA kernel `vllm::gather_and_maybe_dequant_cache`\
+    \ in the same file is the natural fast reference point: it copies whole blocks\
+    \ and computes `seq_starts[bid] / block_size`, so it only handles block-aligned\
+    \ `seq_starts`; if it is used as a baseline it must be restricted to block-aligned\
+    \ inputs where both are valid."
+  exclusions:
+  - "`vllm::cp_fused_concat_and_cache_mla_kernel` and its launcher \u2014 the separate\
+    \ fused-write variant."
+  - "The pre-existing `gather_and_maybe_dequant_cache` kernel itself \u2014 unchanged\
+    \ by this PR; do not re-benchmark or modify it."
+  - 'The fp8 dequant path: `cp_gather_cache` is dtype-width dispatched (uint32/uint16/uint8)
+    and deliberately does no scaling (see the `TODO(hc)` in csrc/cache.h).'
+  - "torch_bindings.cpp registration and the `vllm/_custom_ops.py` wrapper \u2014\
+    \ plumbing."
+  - "The `opcheck` call and pytest parametrization in tests/kernels/attention/test_cache.py\
+    \ \u2014 test scaffolding."
+  - "The `num_splits` heuristic (`batch_size > 128 ? 2 : ...`) \u2014 a launch-config\
+    \ tuning detail of this one kernel, not a separate variant."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,47 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/47
+repo: NVIDIA/TransformerEngine
+pr_title: Add GeGLU and the corresponding gradient kernels
+description: 'Fused GeGLU forward kernel (gelu(x1) * x2 with optional FP8 cast) and
+  two backward kernels: dgeglu for fp16/bf16/fp32 outputs, and dgeglu_cast_transpose
+  producing FP8 cast and transposed outputs in one pass.'
+source_type: cuda
+target_type: cuda
+name: NVIDIA/TransformerEngine#47 (dgeglu_cast_transpose)
+variant_key: dgeglu_cast_transpose
+focus:
+  target: '`dgeglu_cast_transpose_kernel` (and its `dgeglu_cast_transpose_kernel_notaligned`
+    partial-tile twin) in transformer_engine/common/transpose/cast_transpose_fusion.cu,
+    driven by `dgeglu_cast_transpose` and exposed as `nvte_dgeglu_cast_transpose`.
+    It computes the GeGLU backward for fp8 output and simultaneously produces the
+    row-major cast output [N, 2H] and the transposed output [2H, N], using warp-per-tile
+    shared-memory staging (`extern __shared__ char scratch`, `n_warps_per_tile`, the
+    new `cast_and_transpose_regs` register helper) plus amax reduction via `reduce_max`
+    and `atomicMaxFloat`.'
+  source_baseline: "The pre-PR way to get an fp8 cast+transposed GeGLU gradient: the\
+    \ elementwise dgelu/dgeglu math followed by a SEPARATE existing hand-written cast-transpose\
+    \ kernel \u2014 the `cast_transpose` path in transpose/cast_transpose.cu / the\
+    \ `cast_transpose_dbias_dgelu` family already in cast_transpose_fusion.cu. NOTE\
+    \ the baseline here is already-fast hand-written CUDA plus an extra global-memory\
+    \ round trip, NOT a naive PyTorch transpose; the optimization being measured is\
+    \ the fusion that removes the intermediate tensor and its re-read, so a high-level\
+    \ strawman baseline would be wrong. The PR's CPU reference `compute_ref_cast_transpose_dgated_gelu`\
+    \ in tests/cpp/operator/test_cast_transpose_dgeglu.cu defines correctness only."
+  exclusions:
+  - "`gated_act_kernel` / `GatedActivationKernelLauncher` and `geglu_cast` in gelu.cu\
+    \ \u2014 the forward GeGLU, a separate variant."
+  - "`dgated_act_kernel` / `DGatedActivationKernelLauncher` and `dgeglu` in gelu.cu\
+    \ \u2014 the non-fp8 backward, a separate variant."
+  - "The pre-existing `cast_transpose_dbias_dgelu_kernel` family in the same file\
+    \ \u2014 only refactored around, not the target."
+  - "The variadic-template rewrite of `CheckAlignment` in vectorized_pointwise.h \u2014\
+    \ plumbing."
+  - "Moving `gelu`/`dgelu` into transformer_engine/common/util/math.h \u2014 a pure\
+    \ refactor."
+  - "New C API declarations in include/transformer_engine/transpose.h and activation.h\
+    \ \u2014 plumbing."
+  - "The gtest files and tests/cpp/operator/CMakeLists.txt changes \u2014 tests, not\
+    \ kernels."
+  - "The full_tile vs notaligned kernel selection and the `desired_load_size_dgelu`/`nvec_in`/`nvec_out`\
+    \ tile sizing \u2014 micro-variations of one kernel, i.e. workloads."
+architecture: sm90+
+task_format: 1

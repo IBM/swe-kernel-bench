@@ -1,0 +1,55 @@
+pr_url: https://github.com/vllm-project/vllm/pull/12185
+repo: vllm-project/vllm
+pr_title: '[Kernel] add triton fused moe kernel for gptq/awq'
+description: A single Triton fused MoE kernel (fused_moe_kernel_gptq_awq) that performs
+  grouped GEMM across all experts for INT4/INT8 quantized weights with per-group scales
+  and optional zero-points, dequantizing on the fly and accumulating in fp32.
+source_type: cuda
+target_type: triton
+name: vllm-project/vllm#12185
+variant_key: fused_moe_kernel_gptq_awq
+focus:
+  target: '`fused_moe_kernel_gptq_awq`, the new `@triton.jit` kernel added in `vllm/model_executor/layers/fused_moe/fused_moe.py`,
+    plus the branch in `invoke_fused_moe_kernel` that dispatches to it when `(use_int8_w8a16
+    or use_int4_w4a16) and block_shape[1] > 0`. It fuses group-wise int4/int8 weight
+    dequantization (unpacking two int4 nibbles per uint8 via `b_shifter`, subtracting
+    either a loaded zero-point `b_zp` or the implicit `b_zp_num` of 8/128, then scaling
+    by `b_scale`) into the grouped GEMM''s K-loop, so all experts are computed by
+    ONE kernel launch instead of one launch per expert.'
+  source_baseline: "The pre-PR path for MoE + GPTQ/AWQ, which was the Marlin MoE kernel:\
+    \ `fused_marlin_moe` in `vllm/model_executor/layers/fused_moe/fused_marlin_moe.py`\
+    \ (called from `awq_marlin.py` / `gptq_marlin.py` `apply`), which launches at\
+    \ least `num_experts` `marlin_gemm_moe` CUDA kernels per MoE layer. This is an\
+    \ ALREADY-FAST hand-written CUDA baseline, not a high-level reference \u2014 do\
+    \ not substitute a naive PyTorch strawman for it. The pre-PR `fused_moe_kernel`\
+    \ in the same file is NOT a usable baseline for this workload: its `use_int8_w8a16`\
+    \ branch supports only a single per-output-channel scale (`b_scale` loaded once\
+    \ outside the K-loop, no `group_size`, no zero-points) and has no int4 path at\
+    \ all. If a correctness/numerics reference is wanted, use `torch_moe` on dequantized\
+    \ weights as in the new `test_fused_moe_wn16` test in `tests/kernels/test_moe.py`,\
+    \ but time against Marlin."
+  exclusions:
+  - "The entire new file `vllm/model_executor/layers/quantization/moe_wna16.py` (`MoeWNA16Config`,\
+    \ `MoeWNA16Method.create_weights`/`apply`, `override_quantization_method`, `is_moe_wna16_compatible`)\
+    \ \u2014 quantization-config plumbing that only selects the kernel."
+  - "`convert_awq_tensor`, `convert_gptq_int4_qzeros` and `moe_wna16_weight_loader`\
+    \ in `moe_wna16.py` \u2014 one-time offline weight-layout repacking at load time,\
+    \ not on the inference hot path."
+  - "The `moe_wna16` registration in `vllm/model_executor/layers/quantization/__init__.py`\
+    \ \u2014 registry plumbing."
+  - "The `use_int4_w4a16` / `w1_zp` / `w2_zp` argument threading through `fused_experts`,\
+    \ `fused_experts_impl`, `fused_moe`, `inplace_fused_experts`, `outplace_fused_experts`\
+    \ and their `_fake` variants \u2014 signature plumbing for the one kernel."
+  - "The `get_config_dtype_str` `use_int4_w4a16` branch and the `try_get_optimal_moe_config`\
+    \ guard `block_shape[0] != 0` \u2014 config/autotune selection for the same kernel,\
+    \ not a separate optimization."
+  - "The small-batch grid trimming in `invoke_fused_moe_kernel` (`EM = min(sorted_token_ids.shape[0],\
+    \ A.shape[0] * top_k * BLOCK_SIZE_M)` when `A.shape[0] < BLOCK_SIZE_M`) \u2014\
+    \ a launch-grid tweak shared by both kernels; benchmark it only as part of this\
+    \ kernel's launcher, not as its own variant."
+  - "The new test `test_fused_moe_wn16` in `tests/kernels/test_moe.py` and its `quantize_weights`\
+    \ import \u2014 tests only."
+  - The unchanged existing `fused_moe_kernel` fp8/fp16 paths, which this PR only reindents
+    into the `else` branch.
+architecture: sm80+
+task_format: 1

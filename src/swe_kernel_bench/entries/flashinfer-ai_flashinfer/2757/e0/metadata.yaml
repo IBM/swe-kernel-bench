@@ -1,0 +1,55 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2757
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: Add FP4 KV cache quant/dequant kernels '
+description: CUDA kernels for NVFP4 KV cache quantization (SM100+, using PTX cvt.rn.satfinite.e2m1x2.f32)
+  and dequantization (SM80+, using E2M1 LUT with vectorized memory access and shared
+  memory for block scales) in linear non-swizzled layout
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#2757 (nvfp4_kv_dequant)
+variant_key: nvfp4_kv_dequant
+focus:
+  target: '`nvfp4_dequant_vectorized_kernel<OutType, BLOCK_SIZE=128, ELTS_PER_THREAD=16>`
+    in csrc/fp4_kv_dequantization.cu (launched by the `nvfp4_kv_dequant` TVM-FFI entry
+    point, exposed as `flashinfer.nvfp4_kv_dequantize` in flashinfer/fp4_quantization.py).
+    Dequantizes a packed NVFP4 KV cache tensor [M, K/2] uint8 plus per-16-element
+    FP8 E4M3 `block_scales` [M, K/16] and a scalar FP32 `global_scale` into a [M,
+    K] BF16/FP16 tensor. Key techniques: `__constant__ E2M1_LUT[16]` table lookup
+    instead of bit-arithmetic decode, `dequant_fp4x4_to_float2x2` decoding 4 nibbles
+    from a single uint16_t load, staging the row''s block scales into dynamic shared
+    memory (`extern __shared__`, sized `sizeof(float) + K/16`) so each scale byte
+    is read from global memory once per row, and vectorized 32-bit `__nv_bfloat162`/`half2`
+    stores via `__float22bfloat162_rn`/`__float22half2_rn`.'
+  source_baseline: "The PyTorch reference this kernel is validated against, `reference_dequant`\
+    \ in tests/utils/test_fp4_kv_quantization.py (added by this PR): unpack lo/hi\
+    \ nibbles with `& 0xF` / `>> 4`, index a CPU float32 LUT tensor, `view(torch.float8_e4m3fn).float()`\
+    \ the block scales, `unsqueeze(-1).expand(M, K//16, 16).reshape(M, K)` to broadcast\
+    \ them, then multiply by `global_scale`. There is no pre-PR CUDA dequantization\
+    \ kernel for this linear (non-swizzled) block-scale KV layout \u2014 this file\
+    \ is new \u2014 so the eager-PyTorch unpack/LUT/expand path is the legitimate\
+    \ BEFORE, not a strawman. Do not use the existing swizzled-layout `e2m1_and_ufp8sf_scale_to_float`\
+    \ path in flashinfer/fp4_quantization.py as the baseline; it assumes a different\
+    \ scale layout."
+  exclusions:
+  - "`nvfp4_quant_kernel` and `quantize_fp16_to_e2m1_with_scaling` in csrc/fp4_kv_quantization.cu\
+    \ \u2014 the forward quantization direction, a separate variant."
+  - "`fp32_vec_to_e2m1` and the `cvt.rn.satfinite.e2m1x2.f32` PTX inline asm \u2014\
+    \ quantization-only, belongs to the sibling variant."
+  - 'JIT plumbing: `gen_fp4_kv_dequantization_module` in flashinfer/jit/fp4_kv_dequantization.py
+    and the re-export in flashinfer/jit/__init__.py.'
+  - AOT registration in flashinfer/aot.py (`gen_all_modules` jit_specs append).
+  - "`@backend_requirement` / `@supported_compute_capability([80, 86, 89, 90, 100,\
+    \ 103, 110, 120, 121])` SM guards and the `register_custom_op`/`register_fake_op`\
+    \ wrappers \u2014 API plumbing, not compute."
+  - TVM_FFI_ICHECK shape/device validation and the `K % 16` divisibility check in
+    the wrapper and in Python.
+  - "The fix replacing fixed `smem_scales[512]` with dynamic shared memory \u2014\
+    \ a correctness/overflow fix for K > 8192, not a separate optimization; benchmark\
+    \ only the final dynamic-smem version."
+  - docs/api/fp4_quantization.rst additions and the `flashinfer/__init__.py` re-exports.
+  - "tests/utils/test_fp4_kv_quantization.py test bodies (`test_nvfp4_kv_dequant`,\
+    \ `test_nvfp4_kv_roundtrip`) \u2014 correctness harness, not a benchmarkable path."
+  - "Choice of BLOCK_SIZE=128 / ELTS_PER_THREAD=16 and the BF16-vs-FP16 `OutType`\
+    \ instantiations \u2014 workload dimensions of one kernel, not separate variants."
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,416 @@
+# Upstream legal notices.
+# Copyright (c) 2026 by FlashInfer team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# End upstream legal notices.
+
+"""mHC pre-map big-fuse finalize, HC=4 (fused CUDA kernel)."""
+
+import os
+import tempfile
+
+import torch
+from torch.utils.cpp_extension import load_inline
+
+_CUDA_SRC = r"""
+#include <cuda_bf16.h>
+#include <cuda_runtime.h>
+#include <torch/extension.h>
+#include <c10/cuda/CUDAStream.h>
+
+namespace flashinfer_mhc {
+
+static constexpr int kHc4 = 4;
+static constexpr int kMixHc4 = kHc4 * (2 + kHc4);
+static constexpr int kWarpThreads = 32;
+static constexpr int kVecWidth = 8;
+
+struct Bf16x8 {
+  uint4 raw;
+};
+
+__device__ inline Bf16x8 load_bf16x8(const __nv_bfloat16* ptr) {
+  Bf16x8 v;
+  asm volatile("ld.global.v4.u32 {%0, %1, %2, %3}, [%4];\n"
+               : "=r"(v.raw.x), "=r"(v.raw.y), "=r"(v.raw.z), "=r"(v.raw.w)
+               : "l"(ptr));
+  return v;
+}
+
+__device__ inline void store_bf16x8(__nv_bfloat16* ptr, const Bf16x8& v) {
+  asm volatile("st.global.v4.u32 [%4], {%0, %1, %2, %3};\n"
+               :
+               : "r"(v.raw.x), "r"(v.raw.y), "r"(v.raw.z), "r"(v.raw.w), "l"(ptr));
+}
+
+__device__ inline __nv_bfloat162 bf16x8_get_pair(const Bf16x8& v, int i) {
+  const uint32_t bits = i == 0 ? v.raw.x : (i == 1 ? v.raw.y : (i == 2 ? v.raw.z : v.raw.w));
+  __nv_bfloat162 out;
+  *reinterpret_cast<uint32_t*>(&out) = bits;
+  return out;
+}
+
+__device__ __forceinline__ void write_token_metadata(
+    const float* y_local, float rstd, const float* mhc_scale, const float* mhc_base,
+    float* post_mix, float* comb_mix, float* pre_mix, float mhc_pre_eps, float mhc_sinkhorn_eps,
+    float mhc_post_mult_value, int sinkhorn_repeat) {
+  const int lane = threadIdx.x & (kWarpThreads - 1);
+  float cm[kHc4];
+
+  const float scale_pre = mhc_scale[0];
+  const float scale_post = mhc_scale[1];
+  const float scale_comb = mhc_scale[2];
+
+  float v = y_local[lane] * rstd * scale_pre + mhc_base[lane];
+  pre_mix[lane] = 1.0f / (1.0f + expf(-v)) + mhc_pre_eps;
+
+  v = y_local[kHc4 + lane] * rstd * scale_post + mhc_base[kHc4 + lane];
+  post_mix[lane] = 1.0f / (1.0f + expf(-v)) * mhc_post_mult_value;
+
+#pragma unroll
+  for (int k = 0; k < kHc4; ++k) {
+    cm[k] = y_local[2 * kHc4 + lane * kHc4 + k] * rstd * scale_comb +
+            mhc_base[2 * kHc4 + lane * kHc4 + k];
+  }
+
+  constexpr unsigned kLaneMask = (1u << kHc4) - 1;
+  float row_max = fmaxf(fmaxf(cm[0], cm[1]), fmaxf(cm[2], cm[3]));
+#pragma unroll
+  for (int k = 0; k < kHc4; ++k) {
+    cm[k] = expf(cm[k] - row_max);
+  }
+  float row_sum = cm[0] + cm[1] + cm[2] + cm[3];
+#pragma unroll
+  for (int k = 0; k < kHc4; ++k) {
+    cm[k] = cm[k] / row_sum + mhc_sinkhorn_eps;
+  }
+
+#pragma unroll
+  for (int k = 0; k < kHc4; ++k) {
+    float col_sum = cm[k];
+    col_sum += __shfl_xor_sync(kLaneMask, col_sum, 1);
+    col_sum += __shfl_xor_sync(kLaneMask, col_sum, 2);
+    cm[k] /= (col_sum + mhc_sinkhorn_eps);
+  }
+
+  for (int it = 1; it < sinkhorn_repeat; ++it) {
+    row_sum = cm[0] + cm[1] + cm[2] + cm[3] + mhc_sinkhorn_eps;
+#pragma unroll
+    for (int k = 0; k < kHc4; ++k) {
+      cm[k] /= row_sum;
+    }
+
+#pragma unroll
+    for (int k = 0; k < kHc4; ++k) {
+      float col_sum = cm[k];
+      col_sum += __shfl_xor_sync(kLaneMask, col_sum, 1);
+      col_sum += __shfl_xor_sync(kLaneMask, col_sum, 2);
+      cm[k] /= (col_sum + mhc_sinkhorn_eps);
+    }
+  }
+
+#pragma unroll
+  for (int k = 0; k < kHc4; ++k) {
+    comb_mix[lane * kHc4 + k] = cm[k];
+  }
+}
+
+template <int BLOCK_SIZE>
+__device__ __forceinline__ void write_layer_input(const __nv_bfloat16* residual,
+                                                  const float* pre_mix, __nv_bfloat16* layer_input,
+                                                  int H) {
+  const int tid = threadIdx.x;
+  const int warp_id = tid / kWarpThreads;
+  if (warp_id == 0) {
+    return;
+  }
+
+  const int p2_tid = tid - kWarpThreads;
+  constexpr int p2_threads = BLOCK_SIZE - kWarpThreads;
+  for (int h = p2_tid * kVecWidth; h < H; h += p2_threads * kVecWidth) {
+    float acc[kVecWidth] = {};
+
+#pragma unroll
+    for (int j = 0; j < kHc4; ++j) {
+      const Bf16x8 raw = load_bf16x8(residual + j * H + h);
+#pragma unroll
+      for (int v = 0; v < kVecWidth / 2; ++v) {
+        const float2 f = __bfloat1622float2(bf16x8_get_pair(raw, v));
+        acc[2 * v + 0] += pre_mix[j] * f.x;
+        acc[2 * v + 1] += pre_mix[j] * f.y;
+      }
+    }
+
+    Bf16x8 out;
+    __nv_bfloat162* pairs = reinterpret_cast<__nv_bfloat162*>(&out.raw);
+#pragma unroll
+    for (int v = 0; v < kVecWidth / 2; ++v) {
+      pairs[v] = __float22bfloat162_rn(make_float2(acc[2 * v], acc[2 * v + 1]));
+    }
+    store_bf16x8(layer_input + h, out);
+  }
+}
+
+template <int NUM_SPLITS, int BLOCK_SIZE>
+__launch_bounds__(BLOCK_SIZE) __global__ void mhc_pre_big_fuse_kernel(
+    const float* __restrict__ dot_mix, const float* __restrict__ sqrsum,
+    const __nv_bfloat16* __restrict__ residual, const float* __restrict__ mhc_scale,
+    const float* __restrict__ mhc_base, float* __restrict__ post_mix, float* __restrict__ comb_mix,
+    __nv_bfloat16* __restrict__ layer_input, int total_tokens, int K, int H, float rms_eps,
+    float mhc_pre_eps, float mhc_sinkhorn_eps, float mhc_post_mult_value, int sinkhorn_repeat) {
+  const int token = blockIdx.x;
+  if (token >= total_tokens) {
+    return;
+  }
+
+  const int warp_id = threadIdx.x / kWarpThreads;
+  const int lane = threadIdx.x & (kWarpThreads - 1);
+  const __nv_bfloat16* residual_token = residual + static_cast<long long>(token) * kHc4 * H;
+
+  __shared__ float pre_mix[kHc4];
+
+  float sq_total = 0.0f;
+
+  if (warp_id == 0 && lane < kHc4) {
+    float y_local[kMixHc4];
+    if constexpr (NUM_SPLITS == 1) {
+      sq_total = sqrsum[token];
+      const float* y_row = dot_mix + static_cast<long long>(token) * kMixHc4;
+#pragma unroll
+      for (int c = 0; c < kMixHc4; ++c) {
+        y_local[c] = y_row[c];
+      }
+    } else {
+      sq_total = 0.0f;
+#pragma unroll
+      for (int c = 0; c < kMixHc4; ++c) {
+        y_local[c] = 0.0f;
+      }
+#pragma unroll
+      for (int s = 0; s < NUM_SPLITS; ++s) {
+        sq_total += sqrsum[s * total_tokens + token];
+        const float* y_row = dot_mix + (static_cast<long long>(s) * total_tokens + token) * kMixHc4;
+#pragma unroll
+        for (int c = 0; c < kMixHc4; ++c) {
+          y_local[c] += y_row[c];
+        }
+      }
+    }
+
+    const float rstd = rsqrtf(sq_total / static_cast<float>(K) + rms_eps);
+    write_token_metadata(y_local, rstd, mhc_scale, mhc_base, post_mix + token * kHc4,
+                         comb_mix + token * kHc4 * kHc4, pre_mix, mhc_pre_eps, mhc_sinkhorn_eps,
+                         mhc_post_mult_value, sinkhorn_repeat);
+  }
+
+  __syncthreads();
+  write_layer_input<BLOCK_SIZE>(residual_token, pre_mix,
+                                layer_input + static_cast<long long>(token) * H, H);
+}
+
+static int select_pre_big_fuse_block_size(int /* total_tokens */) { return 256; }
+
+template <int NUM_SPLITS>
+void dispatch_pre_big_fuse(const float* dot_mix, const float* sqrsum, const __nv_bfloat16* residual,
+                           const float* mhc_scale, const float* mhc_base, float* post_mix,
+                           float* comb_mix, __nv_bfloat16* layer_input, int total_tokens, int K,
+                           int H, float rms_eps, float mhc_pre_eps, float mhc_sinkhorn_eps,
+                           float mhc_post_mult_value, int sinkhorn_repeat, int block_size,
+                           cudaStream_t stream) {
+  const dim3 grid(static_cast<unsigned int>(total_tokens));
+
+#define LAUNCH_PRE_BIG_FUSE(BS)                                                                  \
+  mhc_pre_big_fuse_kernel<NUM_SPLITS, BS>                                                        \
+      <<<grid, BS, 0, stream>>>(dot_mix, sqrsum, residual, mhc_scale, mhc_base, post_mix,        \
+                                comb_mix, layer_input, total_tokens, K, H, rms_eps, mhc_pre_eps, \
+                                mhc_sinkhorn_eps, mhc_post_mult_value, sinkhorn_repeat)
+
+  if (block_size >= 512) {
+    LAUNCH_PRE_BIG_FUSE(512);
+  } else if (block_size >= 256) {
+    LAUNCH_PRE_BIG_FUSE(256);
+  } else {
+    LAUNCH_PRE_BIG_FUSE(128);
+  }
+
+#undef LAUNCH_PRE_BIG_FUSE
+}
+
+void launch_pre_big_fuse(at::Tensor dot_mix, at::Tensor sqrsum, at::Tensor residual,
+                         at::Tensor mhc_scale, at::Tensor mhc_base, at::Tensor post_mix,
+                         at::Tensor comb_mix, at::Tensor layer_input, int64_t total_tokens,
+                         int64_t K, int64_t H, double rms_eps, double mhc_pre_eps,
+                         double mhc_sinkhorn_eps, double mhc_post_mult_value,
+                         int64_t sinkhorn_repeat, int64_t num_splits, int64_t block_size,
+                         cudaStream_t stream) {
+  const int bs = block_size > 0 ? static_cast<int>(block_size)
+                                : select_pre_big_fuse_block_size(static_cast<int>(total_tokens));
+  const auto* dot_ptr = static_cast<const float*>(dot_mix.data_ptr());
+  const auto* sq_ptr = static_cast<const float*>(sqrsum.data_ptr());
+  const auto* residual_ptr = reinterpret_cast<const __nv_bfloat16*>(residual.data_ptr());
+  const auto* scale_ptr = static_cast<const float*>(mhc_scale.data_ptr());
+  const auto* base_ptr = static_cast<const float*>(mhc_base.data_ptr());
+  auto* post_ptr = static_cast<float*>(post_mix.data_ptr());
+  auto* comb_ptr = static_cast<float*>(comb_mix.data_ptr());
+  auto* layer_ptr = reinterpret_cast<__nv_bfloat16*>(layer_input.data_ptr());
+
+#define DISPATCH_SPLITS(NS)                                                              \
+  dispatch_pre_big_fuse<NS>(                                                             \
+      dot_ptr, sq_ptr, residual_ptr, scale_ptr, base_ptr, post_ptr, comb_ptr, layer_ptr, \
+      static_cast<int>(total_tokens), static_cast<int>(K), static_cast<int>(H),          \
+      static_cast<float>(rms_eps), static_cast<float>(mhc_pre_eps),                      \
+      static_cast<float>(mhc_sinkhorn_eps), static_cast<float>(mhc_post_mult_value),     \
+      static_cast<int>(sinkhorn_repeat), bs, stream)
+
+  switch (num_splits) {
+    case 1:
+      DISPATCH_SPLITS(1);
+      break;
+    case 2:
+      DISPATCH_SPLITS(2);
+      break;
+    case 4:
+      DISPATCH_SPLITS(4);
+      break;
+    case 8:
+      DISPATCH_SPLITS(8);
+      break;
+    case 16:
+      DISPATCH_SPLITS(16);
+      break;
+  }
+#undef DISPATCH_SPLITS
+}
+
+}  // namespace flashinfer_mhc
+
+void mhc_pre_big_fuse(at::Tensor post_mix, at::Tensor comb_mix, at::Tensor layer_input,
+                      at::Tensor dot_mix, at::Tensor sqrsum, at::Tensor residual,
+                      at::Tensor mhc_scale, at::Tensor mhc_base, int64_t K, double rms_eps,
+                      double mhc_pre_eps, double mhc_sinkhorn_eps, double mhc_post_mult_value,
+                      int64_t sinkhorn_repeat, int64_t num_splits, int64_t block_size) {
+  const int64_t total_tokens = residual.size(0);
+  const int64_t H = residual.size(2);
+  if (total_tokens == 0) {
+    return;
+  }
+  auto stream = c10::cuda::getCurrentCUDAStream();
+  flashinfer_mhc::launch_pre_big_fuse(dot_mix, sqrsum, residual, mhc_scale, mhc_base, post_mix,
+                                      comb_mix, layer_input, total_tokens, K, H, rms_eps,
+                                      mhc_pre_eps, mhc_sinkhorn_eps, mhc_post_mult_value,
+                                      sinkhorn_repeat, num_splits, block_size, stream);
+}
+"""
+
+_CPP_SRC = r"""
+#include <torch/extension.h>
+
+void mhc_pre_big_fuse(at::Tensor post_mix, at::Tensor comb_mix, at::Tensor layer_input,
+                      at::Tensor dot_mix, at::Tensor sqrsum, at::Tensor residual,
+                      at::Tensor mhc_scale, at::Tensor mhc_base, int64_t K, double rms_eps,
+                      double mhc_pre_eps, double mhc_sinkhorn_eps, double mhc_post_mult_value,
+                      int64_t sinkhorn_repeat, int64_t num_splits, int64_t block_size);
+"""
+
+_MODULE = None
+
+
+def _get_module():
+    global _MODULE
+    if _MODULE is None:
+        build_dir = os.path.join(tempfile.gettempdir(), "mhc_pre_big_fuse_build")
+        os.makedirs(build_dir, exist_ok=True)
+        _MODULE = load_inline(
+            name="mhc_pre_big_fuse_ext",
+            cpp_sources=_CPP_SRC,
+            cuda_sources=_CUDA_SRC,
+            functions=["mhc_pre_big_fuse"],
+            extra_cuda_cflags=["-O3"],
+            build_directory=build_dir,
+            verbose=False,
+        )
+    return _MODULE
+
+
+_MHC_HC = 4
+_MHC_MIX = _MHC_HC * (2 + _MHC_HC)
+
+
+def optimized_impl(
+    *,
+    dot_mix: torch.Tensor,
+    sqrsum: torch.Tensor,
+    residual: torch.Tensor,
+    mhc_scale: torch.Tensor,
+    mhc_base: torch.Tensor,
+    k: int,
+    num_splits: int,
+    rms_eps: float,
+    mhc_pre_eps: float,
+    mhc_sinkhorn_eps: float,
+    mhc_post_mult_value: float,
+    sinkhorn_repeat: int,
+):
+    module = _get_module()
+
+    outer_shape = tuple(residual.shape[:-2])
+    total_tokens = 1
+    for d in outer_shape:
+        total_tokens *= d
+    hidden_size = residual.shape[-1]
+
+    if num_splits == 1:
+        dot_mix_flat = dot_mix.reshape(total_tokens, _MHC_MIX).contiguous()
+        sqrsum_flat = sqrsum.reshape(total_tokens).contiguous()
+    else:
+        dot_mix_flat = dot_mix.reshape(num_splits, total_tokens, _MHC_MIX).contiguous()
+        sqrsum_flat = sqrsum.reshape(num_splits, total_tokens).contiguous()
+
+    residual_flat = residual.reshape(total_tokens, _MHC_HC, hidden_size).contiguous()
+    mhc_scale = mhc_scale.contiguous()
+    mhc_base = mhc_base.contiguous()
+    post_mix = torch.empty(
+        (total_tokens, _MHC_HC), dtype=torch.float32, device=residual.device
+    )
+    comb_mix = torch.empty(
+        (total_tokens, _MHC_HC, _MHC_HC), dtype=torch.float32, device=residual.device
+    )
+    layer_input = torch.empty(
+        (total_tokens, hidden_size), dtype=torch.bfloat16, device=residual.device
+    )
+
+    module.mhc_pre_big_fuse(
+        post_mix,
+        comb_mix,
+        layer_input,
+        dot_mix_flat,
+        sqrsum_flat,
+        residual_flat,
+        mhc_scale,
+        mhc_base,
+        k,
+        rms_eps,
+        mhc_pre_eps,
+        mhc_sinkhorn_eps,
+        mhc_post_mult_value,
+        sinkhorn_repeat,
+        num_splits,
+        0,
+    )
+
+    return (
+        post_mix.reshape(outer_shape + (_MHC_HC,)).unsqueeze(-1),
+        comb_mix.reshape(outer_shape + (_MHC_HC, _MHC_HC)),
+        layer_input.reshape(outer_shape + (hidden_size,)),
+    )

@@ -1,0 +1,54 @@
+pr_url: https://github.com/pytorch/ao/pull/2668
+repo: pytorch/ao
+pr_title: '[moe training] use smaller block sizes for per group scaling kernels to
+  improve perf'
+description: Same jagged per-group fp8 amax/scale computation and float8 cast, but
+  reparameterized into BLOCK_SIZE (parallel dim) in {1,16,32,64} and BLOCK_SIZE_ITER
+  (reduction dim) in {32,64,128,256} with autotuning over num_warps and num_stages,
+  keyed on the non-token dimension to avoid recompiles; strided (non-contiguous) inputs
+  are handled directly via strides and the column-major output is produced with as_strided,
+  eliminating extra transpose-copy kernels and increasing grid size / SM occupancy.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: pytorch/ao#2668 (fp8_col_major_jagged_colwise_scales)
+variant_key: fp8_col_major_jagged_colwise_scales
+focus:
+  target: '`_triton_fp8_col_major_jagged_colwise_scales` (Triton JIT kernel) and its
+    `triton_op` wrapper `triton_fp8_col_major_jagged_colwise_scales` in torchao/prototype/moe_training/kernels/jagged_float8_scales.py,
+    as retuned by this PR: the autotune grid is re-parameterized to (BLOCK_SIZE in
+    {1,16,32,64}, BLOCK_SIZE_ITER in {32,64,128,256}) with num_warps in {1,4} and
+    num_stages in {2,3}, the autotune key changes from `num_elements` to `K`, the
+    `_is_column_major(hp_tensor)` precondition is dropped so a plain row-major `A`
+    can be passed directly, and the output buffer is forced column-major via `torch.empty_like(...).as_strided(hp_tensor.size(),
+    (1, k))`. Computes per-group (jagged) colwise amax/scale and fp8 conversion for
+    the column-major right operand of `grad_B = grad_output_t @ input`.'
+  source_baseline: "The pre-PR version of the SAME Triton kernel at merge-base b2ea221\
+    \ \u2014 the baseline is an already hand-written, already-fast Triton kernel,\
+    \ NOT a PyTorch strawman. The BEFORE is `_triton_fp8_col_major_jagged_colwise_scales`\
+    \ with `block_sizes = [128, 256]`, configs over BLOCK_SIZE_ROWS x BLOCK_SIZE_COLS\
+    \ with default num_warps/num_stages, `@triton.autotune(key=['num_elements'])`,\
+    \ the `assert _is_column_major(hp_tensor)` precondition, a plain `torch.empty_like`\
+    \ output buffer, and the caller in scaled_grouped_mm.py building `A.transpose(-2,-1).contiguous().transpose(-2,-1)`\
+    \ first. Its grid `cdiv(n, BLOCK_SIZE_COLS) x n_groups` under-parallelizes; the\
+    \ smaller BLOCK_SIZE increases the number of program instances. `_to_2d_jagged_float8_tensor_colwise`\
+    \ in torchao/prototype/moe_training/utils.py is the in-repo PyTorch correctness\
+    \ reference (test_column_major_with_jagged_colwise_scales and the `run_torch`\
+    \ arm of benchmark_kernels.py), useful for numerics but not the speed baseline."
+  exclusions:
+  - "`_triton_fp8_row_major_jagged_rowwise_scales` / `triton_fp8_row_major_jagged_rowwise_scales`\
+    \ \u2014 the rowwise sibling kernel, a separate variant."
+  - The `torch.empty((m, k))` output-buffer change and the dropped `is_contiguous()`
+    assert, which belong only to the rowwise kernel.
+  - "Benchmark-harness rework in torchao/prototype/moe_training/benchmarks/benchmark_kernels.py\
+    \ (`do_bench`-based `benchmark_cuda_function_in_microseconds` replacing `time.perf_counter_ns`)\
+    \ \u2014 measurement plumbing."
+  - "Caller plumbing in scaled_grouped_mm.py `backward` that removes the `A_col_major`/`grad_output_t_row_major`\
+    \ `.contiguous()` copies \u2014 an enabling change; do not benchmark the grouped-GEMM\
+    \ backward itself."
+  - Tests in test/prototype/moe_training/test_kernels.py and the PyTorch reference
+    impls in utils.py as optimization targets.
+  - "Individual autotune tile-size/num_warps/num_stages entries \u2014 configs of\
+    \ one kernel, not separate variants."
+architecture: sm90+
+task_format: 1

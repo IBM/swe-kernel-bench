@@ -1,0 +1,45 @@
+pr_url: https://github.com/vllm-project/vllm/pull/29703
+repo: vllm-project/vllm
+pr_title: '[Model Runner V2] Support penalties using bin counts'
+description: A Triton kernel `_penalties_kernel` that applies repetition, frequency,
+  and presence penalties in-place to a [num_reqs, vocab_size] logits tensor using
+  per-request prompt and output bin count tensors, with early-exit when all penalties
+  are at their no-op defaults.
+source_type: pytorch+cuda
+target_type: triton
+name: vllm-project/vllm#29703 (apply_penalties_triton)
+variant_key: apply_penalties_triton
+focus:
+  target: "`_penalties_kernel` / `apply_penalties` in vllm/v1/worker/gpu/penalties.py\
+    \ (new file) \u2014 a single Triton kernel, launched on a (num_reqs, vocab_blocks)\
+    \ grid, that applies repetition, frequency and presence penalties in place to\
+    \ a [num_reqs, vocab_size] logits tensor by reading precomputed per-request `prompt_bin_counts`\
+    \ and `output_bin_counts` int32 tensors (gathered through `idx_mapping`), with\
+    \ a per-request early return when all three penalties are at their no-op defaults."
+  source_baseline: 'The pre-existing multi-pass PyTorch/custom-op penalty path it
+    replaces: `apply_penalties` in vllm/model_executor/layers/utils.py, which calls
+    `get_token_bin_counts_and_mask` twice (zeros + `scatter_add_` + `> 0` mask) and
+    then the `apply_repetition_penalties` custom op followed by `logits -= frequency_penalties.unsqueeze(1)
+    * output_bin_counts` and `logits -= presence_penalties.unsqueeze(1) * output_mask`,
+    as driven by `apply_all_penalties` in vllm/v1/sample/ops/penalties.py. Note the
+    repetition part of that baseline is already a hand-written custom op (`apply_repetition_penalties`),
+    not a pure-PyTorch strawman; the win here is fusing all three penalties into one
+    pass over logits and consuming maintained bin counts instead of rebuilding masks
+    from padded token-id tensors.'
+  exclusions:
+  - "`_bincount_kernel` / `bincount` in vllm/v1/worker/gpu/states.py \u2014 the separate\
+    \ prompt/output histogram variant."
+  - "The bin-count increment loop added to `_post_update_kernel` in vllm/v1/worker/gpu/input_batch.py\
+    \ \u2014 a few lines of incremental bookkeeping inside an existing kernel, not\
+    \ separately benchmarkable."
+  - "The `UvaBuffer` class and the `prefill_token_ids` -> `.np`/`.gpu` migration in\
+    \ states.py and model_runner.py \u2014 memory plumbing."
+  - "New `repetition_penalty`/`frequency_penalty`/`presence_penalty` params, `SamplingMetadata`\
+    \ fields, `make_sampling_metadata` idx_mapping split, `make_dummy` placeholder\
+    \ tensors, and the `use_penalty` helper \u2014 plumbing."
+  - "The penalty broadcast lines added to `_expand_sampling_metadata_kernel` \u2014\
+    \ plumbing for spec decode metadata expansion."
+  - "The `apply_penalties` call site added in vllm/v1/worker/gpu/sampler.py \u2014\
+    \ wiring."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,37 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/207
+repo: flashinfer-ai/flashinfer
+pr_title: 'misc: fused kernel for sampling and normalization functions'
+description: Fused CUDA kernel for top-p (nucleus) sampling using rejection sampling
+  with CUB block scan and block reduce, avoiding GPU sort. Iteratively narrows the
+  candidate token set via pivot-based elimination until only the top-p probability
+  mass remains.
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#207 (sampling_from_prob)
+variant_key: sampling_from_prob
+focus:
+  target: "`SamplingFromProbKernel` and its `SamplingFromProb` launcher in include/flashinfer/sampling.cuh\
+    \ \u2014 single-pass fused categorical sampling from a (batch_size, d) probability\
+    \ matrix: one block per row streams `probs` with 16-byte vectorized loads, builds\
+    \ a running inclusive CDF with cub `BlockScan<BLOCK_SCAN_RAKING_MEMOIZE>`, locates\
+    \ the first index whose CDF exceeds u via `BlockAdjacentDifference::SubtractLeft`,\
+    \ and early-exits the tile loop once `aggregate > u`, never materializing the\
+    \ full CDF."
+  source_baseline: "No pre-PR categorical sampling kernel existed in flashinfer. The\
+    \ BEFORE is the unfused multi-pass formulation: a full cumulative sum over `probs`\
+    \ (the semantics captured by `cpu_reference::exclusive_prefix_sum` in src/cpu_reference.h)\
+    \ followed by a searchsorted/argmax-of-comparison against the uniform sample \u2014\
+    \ i.e. a high-level `torch.cumsum` + `torch.searchsorted` (or `torch.multinomial`)\
+    \ reference, not an existing hand-written kernel."
+  exclusions:
+  - "`TopKSamplingFromProbKernel` \u2014 a separate variant."
+  - "`TopPSamplingFromProbKernel` \u2014 a separate variant."
+  - "`RMSNormKernel` in include/flashinfer/norm.cuh \u2014 a separate variant."
+  - "`DebugThreadBlockPrefixSumKernel` and `DebugThreadBlockSMEMPrefixSumKernel` \u2014\
+    \ debug-only block-scan probes (the register vs. shared-memory pinning micro-variation\
+    \ tested by `_TestInclusiveExclusiveParallelScan`), not a shipped optimization."
+  - "src/test_sampling.cu gtest harness and `cpu_reference::exclusive_prefix_sum`\
+    \ \u2014 test/reference code."
+  - CMakeLists.txt / cmake/config.cmake / .gitmodules build plumbing.
+architecture: sm70+
+task_format: 1

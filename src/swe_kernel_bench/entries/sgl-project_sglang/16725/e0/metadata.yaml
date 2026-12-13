@@ -1,0 +1,55 @@
+pr_url: https://github.com/sgl-project/sglang/pull/16725
+repo: sgl-project/sglang
+pr_title: support smem in per_token_quant_fp8 kernel
+description: 'The same warp-per-token kernel templated on a USE_SMEM flag: pass-1
+  stages the vectorized loads into bank-padded dynamic shared memory (one padded stride
+  per warp) while computing the abs-max, then pass-2 reads the values back from shared
+  memory instead of re-reading global memory; the host launcher computes the required
+  dynamic smem size and only enables the smem path for hidden_dim < 2048 and when
+  the allocation stays under the 48KB quota, otherwise falling back to the original
+  global-reload path.'
+category: kernel_optimize
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#16725
+variant_key: per_token_quant_fp8_smem
+focus:
+  target: The `USE_SMEM=true` specialization of `per_token_quant_fp8_kernel` in sgl-kernel/csrc/gemm/per_token_quant_fp8.cu
+    (warp-local per-token FP8 E4M3 quantization, one warp per token, 8 tokens per
+    256-thread CTA). Pass-1 now stashes each vector it loads into a dynamically-allocated,
+    32-byte-padded per-warp shared-memory region (`warp_smem_stride = ceil(hidden_dim*sizeof(T)/32)*32`,
+    `shared_input`), does a `__syncwarp()`, and Pass-2 reads the values back out of
+    shared memory instead of re-loading them from global memory. Includes the new
+    `launch_per_token_quant_fp8_warp_kernel<USE_SMEM,...>` launcher and the `use_smem
+    = (hidden_dim < 2048)` plus 48KB (`DEFAULT_SHARED_MEM_THRESHOLD_KB`) dispatch
+    guard in `sgl_per_token_quant_fp8` only insofar as they are needed to reach the
+    smem path.
+  source_baseline: "The pre-PR `per_token_quant_fp8_kernel` in the same file at base\
+    \ commit 522e13b4d2c1de1cfb44ecbbca374ec8f312de52 \u2014 an already-fast hand-written\
+    \ CUDA warp kernel that uses NO shared memory and instead calls `input_vec.cast_load(token_input\
+    \ + i * kVecSize)` a second time in Pass-2, re-reading the token from global memory.\
+    \ This is exactly the `USE_SMEM=false` specialization the PR preserves, so the\
+    \ before/after is smem-caching vs. double global load of the SAME kernel. Do NOT\
+    \ build a PyTorch/`torch` amax-and-divide strawman as the baseline: the reference\
+    \ in the PR description (`Torch Reference`) is ~3-4x slower and is not what this\
+    \ PR optimizes against."
+  exclusions:
+  - "`per_token_quant_fp8_small_batch_kernel` \u2014 the 1-token-per-CTA CUB block-reduce\
+    \ baseline kernel; untouched by this PR and selected by the `use_warp_kernel`\
+    \ predicate, not the smem flag."
+  - "The `use_warp_kernel = (num_tokens >= sm_count * 2 * TOKENS_PER_CTA)` kernel-selection\
+    \ heuristic in `sgl_per_token_quant_fp8` \u2014 pre-existing dispatch, not changed."
+  - "The 32-byte `smem_padding` bank-conflict alignment on its own \u2014 a parameter\
+    \ of the smem path (it is dead code when USE_SMEM=false), not a separately benchmarkable\
+    \ optimization."
+  - "The `hidden_dim < 2048` threshold and the 48KB `DEFAULT_SHARED_MEM_THRESHOLD_KB`\
+    \ allocation guard as standalone items \u2014 host-side policy that merely picks\
+    \ between the new smem path and the retained global-reload path."
+  - "The `launch_per_token_quant_fp8_warp_kernel` helper as a standalone item \u2014\
+    \ pure refactor that deduplicates the kVecSize 16/8/4 launch ladder."
+  - "kVecSize (16/8/4) and dtype (fp16/bf16/fp32) template instantiations \u2014 workload\
+    \ dimensions of the one kernel, not distinct variants."
+  - Comment/docstring rewording (e.g. "Warp-local, no shared memory" -> "configurable
+    shared memory").
+architecture: sm90+
+task_format: 1

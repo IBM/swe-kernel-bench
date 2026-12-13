@@ -1,0 +1,39 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/618
+repo: linkedin/Liger-Kernel
+pr_title: Support Dynamic Tanh (DyT)
+description: 'Fused Triton forward and backward kernels for Dynamic Tanh (DyT): y
+  = gamma * tanh(alpha * x) + beta, with parameter gradients for alpha, gamma, beta,
+  and x.'
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#618
+variant_key: dyt
+focus:
+  target: 'The Liger DyT (Dynamic Tanh) Triton op in `src/liger_kernel/ops/dyt.py`:
+    `_dyt_fwd_kernel` (one program per row, computes `y = gamma * tanh(alpha * x)
+    + beta`) plus `_dyt_bwd_kernel` (persistent, `sm_count` programs each looping
+    over `ROWS_PER_PROGRAM` rows, accumulating `dx`, partial `dalpha` and partial
+    `dgamma`), driven by the `liger_dyt_fwd` / `liger_dyt_bwd` launchers and `LigerDyTFunction`
+    autograd wrapper. The user-facing entry point is `LigerDyT` in `src/liger_kernel/transformers/dyt.py`.'
+  source_baseline: "The eager-PyTorch DyT module the PR itself adds as the reference\
+    \ and benchmark competitor: `TorchDyT.forward` in `test/transformers/test_dyt.py`,\
+    \ i.e. `self.gamma * torch.tanh(self.alpha * x) + self.beta` (plus autograd for\
+    \ its backward). There is no pre-PR Liger DyT kernel \u2014 `src/liger_kernel/ops/dyt.py`\
+    \ is a new file \u2014 so the BEFORE is this unfused elementwise PyTorch composition,\
+    \ not an existing hand-written kernel."
+  exclusions:
+  - '`test/transformers/test_dyt.py` correctness tests (only `TorchDyT` is needed,
+    as the baseline).'
+  - "`benchmark/scripts/benchmark_dyt.py` \u2014 the benchmark harness (`bench_speed_dyt`/`bench_memory_dyt`),\
+    \ including its `torch_compile` provider."
+  - "The `DATA_PATH`/`VISUALIZATIONS_PATH` path fix in `benchmark/benchmarks_visualizer.py`\
+    \ \u2014 unrelated tooling cleanup."
+  - 'Plumbing-only exports: `LigerDyT` import in `src/liger_kernel/transformers/__init__.py`
+    and the `liger_dyt` wrapper in `src/liger_kernel/transformers/functional.py`.'
+  - The triton-version-dependent `tanh` import shim at the top of `src/liger_kernel/ops/dyt.py`
+    (compatibility, not an optimization).
+  - Do not treat the forward and backward kernels as separate optimizations; they
+    are the two halves of one fused DyT op and are benchmarked together (forward/backward/full
+    modes are workloads).
+architecture: sm70+
+task_format: 1

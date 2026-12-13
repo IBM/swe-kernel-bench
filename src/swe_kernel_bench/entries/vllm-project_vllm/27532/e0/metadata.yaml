@@ -1,0 +1,65 @@
+pr_url: https://github.com/vllm-project/vllm/pull/27532
+repo: vllm-project/vllm
+pr_title: '[Attention] Use sparse prefill kernel for fp8 kv-cache in DeepSeek-v3.2'
+description: A fused CUDA kernel that, given a paged FP8 KV cache, block table, per-sequence
+  lengths, and workspace start offsets, gathers each token's 512-byte FP8 no-pe values
+  (with 16 bytes of per-tile scales) and 128 bytes of BF16 rope into a contiguous
+  [TOT_TOKENS, 576] BF16 workspace, performing FP8 E4M3 scaled dequantization inline.
+source_type: pytorch
+target_type: cuda
+name: vllm-project/vllm#27532
+variant_key: cp_gather_and_upconvert_fp8_kv_cache
+focus:
+  target: '`vllm::cp_gather_and_upconvert_fp8_kv_cache` CUDA kernel plus its `cp_gather_and_upconvert_fp8_kv_cache(...)`
+    launcher in csrc/cache_kernels.cu (declared in csrc/cache.h, bound in csrc/torch_bindings.cpp,
+    wrapped by `ops.cp_gather_and_upconvert_fp8_kv_cache` in vllm/_custom_ops.py).
+    One fused kernel that, for each request in a batch, walks the block table and
+    gathers `seq_lens[b]` tokens out of the paged fp8_ds_mla MLA KV cache ([num_blocks,
+    block_size, 656] uint8) into a contiguous BF16 workspace ([tot_tokens, 576]) at
+    per-request offset `workspace_starts[b]`: threads 0..511 dequantize the 512 fp8-e4m3
+    no-PE bytes using the 4 per-128-element fp32 scales at byte offset 512 via `fp8::scaled_convert`,
+    while threads 512..575 copy the 64 BF16 RoPE elements at byte offset 528 verbatim.
+    Grid is (batch_size, num_splits) with num_splits chosen as 2/4/16 by batch size,
+    block is 576 threads.'
+  source_baseline: "There is no pre-PR kernel for this operation \u2014 the fp8 sparse-MLA\
+    \ prefill path did not materialize a BF16 copy of the cache at all (the removed\
+    \ `FlashMLASparseImpl._forward_fp8_kv` in vllm/v1/attention/backends/mla/flashmla_sparse.py\
+    \ fed the fp8 cache straight to the fp8 decode kernel). So the BEFORE must be\
+    \ a PyTorch reference that performs the same gather + dequant + RoPE-copy: index\
+    \ the paged cache with the block table to gather each request's tokens, view bytes\
+    \ 0..511 as float8_e4m3fn and scale each 128-element tile by the fp32 scale at\
+    \ bytes 512..527, view bytes 528..655 as bfloat16 for the trailing 64 RoPE elements,\
+    \ and scatter into the workspace at `workspace_starts`. Build that reference from\
+    \ the fp8_ds_mla cache layout documented at the top of flashmla_sparse.py and\
+    \ from the quant/dequant helper `_quantize_dequantize_fp8_ds_mla` in tests/v1/attention/test_sparse_mla_backends.py;\
+    \ the closest in-repo structural model for the gather loop is the existing `vllm::cp_gather_cache`\
+    \ kernel in the same file, which does the same block-table walk without any dtype\
+    \ conversion."
+  exclusions:
+  - "The `HAS_PREFILL` / prefill-workspace branch added to the Triton kernel `_convert_req_index_to_global_index_kernel`\
+    \ and its `triton_convert_req_index_to_global_index` wrapper in flashmla_sparse.py\
+    \ \u2014 an index-remapping feature that makes topk indices workspace-relative,\
+    \ checked against `_triton_convert_reference_impl` in tests, not a speedup of\
+    \ the existing mapping."
+  - "The new `WorkspaceManager` / `current_workspace_manager` in vllm/v1/worker/workspace.py\
+    \ and its hookup in gpu_worker.py, gpu_model_runner.py, tests/conftest.py \u2014\
+    \ allocator plumbing so the BF16 workspace overlaps the MoE buffers; no compute."
+  - "The metadata-builder restructuring in flashmla_sparse.py: `_build_fp8_separate_prefill_decode`,\
+    \ `_build_fp8_mixed_decode_prefill`, the `FP8SeperatePrefillDecode` dataclasses,\
+    \ `MIN_HEADS_FOR_BF16_PREFILL` dispatch, and per-request `get_mla_metadata` sizing\
+    \ \u2014 host-side metadata, not a kernel."
+  - "`_forward_fp8_kv_mixed_batch` in flashmla_sparse.py \u2014 explicitly the preserved\
+    \ pre-PR (main-branch) fp8 decode-kernel path kept as a fallback for low head\
+    \ counts, so it is the old behavior rather than a new optimization."
+  - "`_bf16_flash_mla_kernel` / `_fp8_flash_mla_kernel` in flashmla_sparse.py \u2014\
+    \ thin wrappers around the external FlashMLA `flash_mla_with_kvcache`, whose kernels\
+    \ this PR does not modify."
+  - "`split_prefill_chunks` moved from mla/indexer.py to vllm/v1/attention/backends/utils.py\
+    \ \u2014 a pure CPU helper relocation."
+  - "The MoE `modular_kernel.py` workspace-buffer refactor and the ~15 tests/kernels/moe/*\
+    \ test updates \u2014 adapting existing MoE code to the shared workspace manager."
+  - Whitespace/comment fixes in `indexer_k_quant_and_cache_kernel`, the csrc/cache.h
+    newline fix, the `VLLM_*` env var additions in vllm/envs.py, and the deepseek_v2.py
+    / tests/v1/attention/test_sparse_mla_backends.py test-harness changes.
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,42 @@
+pr_url: https://github.com/vllm-project/vllm/pull/2566
+repo: vllm-project/vllm
+pr_title: 'AWQ: Up to 2.66x higher throughput'
+description: A new CUDA kernel (dequantize_weights) that dequantizes AWQ 4-bit packed
+  weights into FP16 using scaling factors and zero points, so that a standard FP16
+  matmul can be used instead of the fused low-bit GEMM for larger token counts.
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#2566
+variant_key: awq_dequant_fp16_matmul
+focus:
+  target: 'The AWQ dequantize-then-FP16-matmul path introduced by this PR: the new
+    `dequantize_weights` CUDA kernel and its `awq_dequantize` wrapper in csrc/quantization/awq/gemm_kernels.cu,
+    exposed as `ops.awq_dequantize` (csrc/ops.h, csrc/pybind.cpp) and used in `AWQLinearMethod.apply_weights`
+    (vllm/model_executor/layers/quantization/awq.py) as `out = torch.matmul(reshaped_x,
+    ops.awq_dequantize(qweight, scales, qzeros, 0, 0, 0))`. Benchmark the full AWQ
+    linear-layer op (4-bit packed weights + scales + zeros -> FP16 output), i.e. dequantize
+    kernel plus the FP16 GEMM, for prompt/context-length token counts (>= 256 tokens).'
+  source_baseline: 'The pre-PR AWQ path, which is an existing hand-written fused 4-bit
+    CUDA GEMM, NOT a PyTorch strawman: `ops.awq_gemm(reshaped_x, qweight, scales,
+    qzeros, pack_factor)` dispatching to `vllm::awq::gemm_forward_4bit_cuda_m16n128k32`
+    / `gemm_forward_4bit_cuda_m16n64k32` in csrc/quantization/awq/gemm_kernels.cu.
+    That fused kernel is unchanged by this PR and is the BEFORE. Do not construct
+    a naive unpack-in-PyTorch reference as the baseline; the win here is replacing
+    the fused low-batch AWQ GEMM with dequantize + dense FP16 matmul at large token
+    counts.'
+  exclusions:
+  - "The `FP16_MATMUL_HEURISTIC_CONDITION = x.shape[:-1].numel() >= 256` dispatch\
+    \ in vllm/model_executor/layers/quantization/awq.py \u2014 a selection threshold,\
+    \ not a separately benchmarkable kernel; pick token counts on each side of it\
+    \ as workloads instead."
+  - "The unchanged `gemm_forward_4bit_cuda_m16n128k32` / `gemm_forward_4bit_cuda_m16n64k32`\
+    \ AWQ GEMM kernels \u2014 they are the baseline, not a new optimization."
+  - 'Plumbing only: the `awq_dequantize` declaration in csrc/ops.h and the `ops.def("awq_dequantize",
+    ...)` registration in csrc/pybind.cpp.'
+  - "The `thx`/`thy`/`split_k_iters` launch-shape arguments of `awq_dequantize` (all\
+    \ passed as 0 from Python, giving the 8x8-thread grid) \u2014 launcher configuration\
+    \ of the same kernel, not a distinct variant."
+  - "The optional `bias` add and `out.reshape(out_shape)` in `apply_weights` \u2014\
+    \ unchanged surrounding layer code."
+architecture: sm75+
+task_format: 1

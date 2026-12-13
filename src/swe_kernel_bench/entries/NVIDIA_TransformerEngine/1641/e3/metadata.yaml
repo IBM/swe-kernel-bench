@@ -1,0 +1,54 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/1641
+repo: NVIDIA/TransformerEngine
+pr_title: Enable fp8 primary weights for sub-channel recipe
+description: 'Two CUDA kernels: (1) fp8_block_scaling_compute_partial_amax_kernel
+  computes per-128x128-tile amax over a logical shard [start_offset, start_offset+len)
+  of a 2D tensor using warp shuffle reductions and shared memory; (2) fp8_block_scaling_partial_cast_kernel
+  casts a partial shard of the input tensor to FP8 (E4M3/E5M2) using per-tile scale
+  factors, staging through shared memory and using vectorized stores.'
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TransformerEngine#1641 (fp8_block_scaling_compute_partial_amax)
+variant_key: fp8_block_scaling_compute_partial_amax
+focus:
+  target: "`fp8_block_scaling_compute_partial_amax_kernel` (and its launcher `fp8_block_scaling_compute_partial_amax`)\
+    \ in transformer_engine/pytorch/csrc/extensions/fp8_block_scaling_partial_cast.cu\
+    \ \u2014 computes, for every 128x128 block of a 2D fp32/bf16 master weight of\
+    \ logical shape (h, w), the max absolute value over only the elements of that\
+    \ block that fall inside the local shard [start_offset, start_offset+len), writing\
+    \ 0 for blocks with no in-shard elements. One 256-thread block per tile: each\
+    \ thread accumulates `fmaxf(|x|, ...)` over its strided sub-tile, then a `__shfl_down_sync`\
+    \ butterfly reduces within each warp and an 8-element `__shared__ float smem[kNumWarps]`\
+    \ pass reduces across warps, with `__builtin_assume(amax >= 0)` hints; the result\
+    \ is stored through `amax_stride_h`/`amax_stride_w` so it can land in a slice\
+    \ of a larger packed amax buffer."
+  source_baseline: "No pre-PR implementation exists \u2014 blockwise scaling was unsupported\
+    \ in `cast_master_weights_to_fp8` (transformer_engine/pytorch/tensor/utils.py)\
+    \ before this PR, so the baseline is a PyTorch reference for the same reduction\
+    \ rather than an existing hand-written kernel. Express it as: place the shard\
+    \ into the (h, w) logical tensor at `start_offset` with a validity mask, then\
+    \ take `abs().amax()` per 128x128 tile (e.g. pad to multiples of 128, unfold/reshape\
+    \ to (ceil(h/128), 128, ceil(w/128), 128) and reduce), which is the masked-partial-amax\
+    \ analogue of the amax that `Float8BlockQuantizer` in tensor/float8_blockwise_tensor.py\
+    \ computes over full blocks. Note this is a strided-slice write, so the reference\
+    \ must honor `amax_stride_h`/`amax_stride_w`."
+  exclusions:
+  - "`fp8_block_scaling_partial_cast_kernel` and its launcher `fp8_block_scaling_partial_cast`\
+    \ in the same .cu file \u2014 the separate scale-and-cast variant, including its\
+    \ shared-memory staging and vectorized stores."
+  - "The `torch.distributed.all_reduce(packed_amaxes, op=MAX)` and `multi_tensor_compute_scale_and_scale_inv`\
+    \ steps in `_cast_master_weights_to_fp8_blockwise_scaling` (tensor/utils.py) \u2014\
+    \ these consume the kernel output but are collective/pre-existing multi-tensor\
+    \ work, not part of this kernel."
+  - "The pybind registrations in csrc/extensions/pybind.cpp and declarations in csrc/extensions.h\
+    \ \u2014 plumbing."
+  - "The `Float8BlockwiseQTensor` view/reshape rewrite in tensor/float8_blockwise_tensor.py\
+    \ and `_create_columnwise` in tensor/_internal/float8_blockwise_tensor_base.py\
+    \ \u2014 no new kernel."
+  - "`replace_raw_data` / `_get_raw_data` Float8BlockwiseQTensor branches \u2014 plumbing."
+  - "All test changes in tests/pytorch/test_float8blockwisetensor.py and tests/pytorch/distributed/\
+    \ \u2014 tests only."
+  - "The fp32-vs-bf16 input dtype dispatch via `DISPATCH_FLOAT_HALF_AND_BFLOAT` \u2014\
+    \ a workload variation of this same kernel."
+architecture: sm80+
+task_format: 1

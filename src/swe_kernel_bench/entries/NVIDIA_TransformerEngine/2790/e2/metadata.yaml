@@ -1,0 +1,36 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/2790
+repo: NVIDIA/TransformerEngine
+pr_title: '[Common, PyTorch] Add triton mHC kernels & pytorch APIs'
+description: Fused Triton kernels implementing mHC's projection (x @ phi.T + RMS computation),
+  scale (RMSNorm + affine + sigmoid), Sinkhorn-Knopp normalization, aggregate (batched
+  matmul), and expand_combine (fused bias + outer product + matmul) with corresponding
+  backward passes.
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TransformerEngine#2790 (mhc_fused_sinkhorn)
+variant_key: mhc_fused_sinkhorn
+focus:
+  target: '`_mhc_sinkhorn_fwd_fused` / `_mhc_sinkhorn_bwd_fused` and the memory-saving
+    `_mhc_sinkhorn_fwd_fused_recompute` / `_mhc_sinkhorn_bwd_fused_recompute` in transformer_engine/common/triton/mhc.py,
+    driven by `mHCSinkhornOp` and the `mhc_fused_sinkhorn` API. Runs all `iters` (default
+    20) log-space Sinkhorn-Knopp row/column normalization iterations for a batch of
+    (n,n) matrices entirely inside one kernel, keeping f/g in registers.'
+  source_baseline: "`mhc_sinkhorn_ref` in tests/pytorch/test_mhc.py: a Python `for\
+    \ _ in range(iterations)` loop issuing two `torch.logsumexp` calls per iteration\
+    \ over an (s,b,n,n) tensor \u2014 ~40 separate kernel launches plus a final exp.\
+    \ New functionality in this PR; baseline is this in-repo PyTorch reference loop,\
+    \ not a prior kernel."
+  exclusions:
+  - "`_mhc_projection_fwd_fused` (mhc_fused_projection) \u2014 a separate variant."
+  - "`_mhc_scale_fwd_fused` (mhc_fused_scale) \u2014 a separate variant."
+  - "`_mhc_aggregate_fwd` (mhc_fused_aggregate) \u2014 a separate variant."
+  - "`_mhc_expand_combine_fwd` (mhc_fused_expand_combine) \u2014 a separate variant."
+  - 'The `recompute_hist` recompute vs stored-hist_f/hist_g kernel pair: a backward
+    memory/compute tradeoff over the same forward algorithm; keep as one variant with
+    recompute as a workload flag, not two variants.'
+  - "`sinkhorn_config` autotune configs (BLOCK_SIZE, warps, stages) \u2014 launcher\
+    \ plumbing and tile-size micro-variations."
+  - "tests/pytorch/test_mhc.py, docs/api/pytorch.rst, qa test.sh, `__init__.py` export\
+    \ \u2014 tests, docs, plumbing."
+architecture: sm80+
+task_format: 1

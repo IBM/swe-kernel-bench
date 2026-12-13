@@ -1,0 +1,41 @@
+pr_url: https://github.com/sgl-project/sglang/pull/4104
+repo: sgl-project/sglang
+pr_title: Add awq dequantize kernel to sgl with 1x to 3x speedup
+description: Replaces shared-memory-based AWQ 4-bit dequantization with a direct vectorized
+  output write pattern, eliminating shared memory bank conflicts.
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#4104
+variant_key: awq_dequantize
+focus:
+  target: "`dequantize_weights` CUDA kernel (with its `__device__` helper `dequantize_s4_to_fp16x2`\
+    \ and the `awq_dequantize` host launcher) in sgl-kernel/csrc/gemm/awq_kernel.cu\
+    \ \u2014 dequantizes an AWQ INT4-packed weight matrix (int32 `qweight`, fp16 `scales`,\
+    \ int32 `qzeros`) into a dense fp16 tensor of shape [qweight_rows, qweight_cols\
+    \ * 8], writing one uint4 (8 halves) per thread directly to the output."
+  source_baseline: 'The vLLM AWQ dequantize CUDA kernel this is adapted from (`dequantize_weights`
+    in vllm/csrc/quantization/awq/gemm_kernels.cu, exposed as `vllm._custom_ops.awq_dequantize`),
+    which is what the PR''s own sgl-kernel/benchmark/bench_awq_dequant.py and sgl-kernel/tests/test_awq_dequant.py
+    compare against. The baseline is therefore an already-fast hand-written CUDA kernel,
+    NOT a PyTorch strawman: it does the same lop3/sub/fma INT4->fp16x2 bit trick but
+    stages results through a shared/local buffer and then copies them out in a trailing
+    per-element for-loop; the PR''s speedup (1x-4x) comes purely from removing that
+    copy + loop and storing the uint4 directly. If vLLM is unavailable, reconstruct
+    that baseline (bit-identical dequant math plus the trailing element-by-element
+    output copy loop) rather than substituting a naive unpack-with-torch reference.'
+  exclusions:
+  - 'Registration plumbing: the `m.def`/`m.impl` entries in sgl-kernel/csrc/torch_extension.cc,
+    the declaration in sgl-kernel/include/sgl_kernel_ops.h, and the source listing
+    in sgl-kernel/setup.py.'
+  - "Python wrappers: `awq_dequantize` in sgl-kernel/python/sgl_kernel/gemm.py and\
+    \ the re-export in sgl-kernel/python/sgl_kernel/__init__.py \u2014 thin dispatch,\
+    \ no compute."
+  - "sgl-kernel/tests/test_awq_dequant.py \u2014 correctness test harness only."
+  - "sgl-kernel/benchmark/bench_awq_dequant.py \u2014 the PR's own triton.testing\
+    \ benchmark script; use it as a guide for shapes, not as a variant."
+  - "The Triton AWQ dequantize implementation mentioned in the PR description as possible\
+    \ future work \u2014 not added by this PR."
+  - "Shape/dtype sweeps (qweight_row in {128..18944}, qweight_col in {16..4736}, fp16)\
+    \ \u2014 workloads of the same kernel, not separate variants."
+architecture: sm75+
+task_format: 1

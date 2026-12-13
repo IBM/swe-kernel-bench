@@ -1,0 +1,42 @@
+pr_url: https://github.com/NVIDIA/TransformerEngine/pull/2732
+repo: NVIDIA/TransformerEngine
+pr_title: Feature/unswizzle
+description: CUDA kernel that unswizzles MXFP8 scaling factors from the GEMM-interleaved
+  layout back to compact row-major (or column-scaled) layout, using shared memory
+  staging, register-level byte-shuffle inverse permutations, and vectorized int4 loads/stores.
+  Provides both single-tensor and multi-tensor entry points.
+source_type: cpp
+target_type: cuda
+name: NVIDIA/TransformerEngine#2732 (unswizzle_col_scaling)
+variant_key: unswizzle_col_scaling
+focus:
+  target: '`unswizzle_col_scaling_kernel_impl` (and its `regs_unshuffle_with_bit_shifts`
+    byte-level unshuffle helper) in transformer_engine/common/swizzle/swizzle.cu,
+    launched via the `unswizzle_scaling_kernel<LType, 128, 4>` global with `row_scaling
+    == false` from the host entry `unswizzle_scaling_factors`. Converts column-wise
+    MXFP8 scale_inv from the GEMM interleaved layout back to compact column-major,
+    using a distinct multi-tile shared-memory staging loop, a 2D (m-tile x k-tile)
+    grid mapping, and per-byte register recombination rather than a pure register
+    permute.'
+  source_baseline: "No pre-PR GPU implementation exists \u2014 the BEFORE is the in-repo\
+    \ CPU reference `compute_ref_unswizzle<128, 4, /*row_scaling=*/false>` added in\
+    \ tests/cpp/operator/test_swizzle.cu, which writes `h_output[k * M + m]` (column-major)\
+    \ via scalar index arithmetic and is what `performTestUnswizzle1D` validates the\
+    \ kernel against. A high-level elementwise gather/transpose is a fair baseline;\
+    \ this is NOT replacing an existing fast kernel."
+  exclusions:
+  - "The row-wise path `unswizzle_row_scaling_kernel_impl` / `regs_unshuffle` \u2014\
+    \ a separate variant."
+  - "`multi_tensor_unswizzle_col_scaling_kernel` and `launch_multi_tensor_unswizzle_scaling_factors`\
+    \ \u2014 grouped-launch plumbing reusing this same device impl."
+  - "The pre-existing forward swizzle kernels in swizzle.cu \u2014 untouched except\
+    \ for a code move."
+  - "The C API declarations in include/transformer_engine/swizzle.h \u2014 API plumbing."
+  - "Host-side NVTE_CHECK shape/mode validation in `unswizzle_scaling_factors` and\
+    \ `multi_tensor_unswizzle_scaling_factors` \u2014 argument checking, not compute."
+  - Tests in tests/cpp/operator/test_swizzle.cu (`UnswizzleTestSuite`, `SwizzleUnswizzleRoundtripTestSuite`).
+  - The `quantitized` -> `quantized` doc typo fix in swizzle.h.
+  - "The `vec_load_size` selection (int/int2/int4) \u2014 a workload dimension, not\
+    \ a variant."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,45 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/1208
+repo: linkedin/Liger-Kernel
+pr_title: 'perf(dyt): enable triton.autotune for DyT forward and backward kernels'
+description: Same DyT (Dynamic Tanh) forward and backward Triton kernels, now decorated
+  with `@triton.autotune` over 18 configs (BLOCK_N in {1024,2048,4096} x num_stages
+  in {1,2} x num_warps in {4,8,16}) keyed on N, with `reset_to_zero=["DA"]` on the
+  backward kernel to avoid stale partial-sum slots leaking between autotune trials;
+  the Python wrappers now pass only tensors/shape and let autotune pick BLOCK_N via
+  the meta-based grid lambda.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: linkedin/Liger-Kernel#1208 (dyt_fwd_autotune)
+variant_key: dyt_fwd_autotune
+focus:
+  target: '`_dyt_fwd_kernel` in src/liger_kernel/ops/dyt.py, launched by `liger_dyt_fwd`
+    in the same file. The AFTER adds a `@triton.autotune` decorator with 18 configs
+    (BLOCK_N in {1024, 2048, 4096} x num_stages in {1, 2} x num_warps in {4, 8, 16})
+    keyed on `N`, and makes `BLOCK_N` a required constexpr chosen by autotune instead
+    of a default-valued parameter.'
+  source_baseline: 'The pre-PR version of this SAME Triton kernel, which was already
+    a fast hand-written fused DyT forward (tanh(alpha*x)*gamma + beta). The BEFORE
+    is NOT a PyTorch strawman: `_dyt_fwd_kernel`''s body is byte-for-byte unchanged
+    by this PR. Only the launch configuration differs. The pre-PR baseline is the
+    static heuristic that was removed from `liger_dyt_fwd`: `BLOCK_N = min(next_power_of_2(N),
+    2048)` when `N >= 4096` else `min(next_power_of_2(N), 1024)`, always with `num_warps=4,
+    num_stages=1`, passed via `**kwargs`. A correct benchmark compares that fixed
+    launch config against the autotuned selection over the same kernel body.'
+  exclusions:
+  - "`_dyt_bwd_kernel` and its `liger_dyt_bwd` wrapper \u2014 the backward autotune\
+    \ is a separate variant."
+  - "The `reset_to_zero=[\"DA\"]` argument on the backward autotune decorator \u2014\
+    \ a correctness guard for the DA reduction buffer during autotune trials, and\
+    \ it belongs to the backward variant anyway."
+  - "The cosmetic `_dyt_fwd_kernel[(grid)]` -> `_dyt_fwd_kernel[grid]` indexing change\
+    \ \u2014 pure style, no perf effect."
+  - "Alternate backends `src/liger_kernel/ops/backends/_ascend/ops/dyt.py` and `src/liger_kernel/ops/cutile/ops/dyt.py`\
+    \ \u2014 untouched by this PR."
+  - "test/transformers/test_dyt.py and benchmark/scripts/benchmark_dyt.py \u2014 tests\
+    \ and benchmark harness, not the optimization."
+  - "Micro-variations within the config space (individual BLOCK_N / num_warps / num_stages\
+    \ values) \u2014 these are workload points of one autotune optimization, not separate\
+    \ variants."
+architecture: sm80+
+task_format: 1

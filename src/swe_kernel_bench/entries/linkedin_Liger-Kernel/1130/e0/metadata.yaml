@@ -1,0 +1,54 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/1130
+repo: linkedin/Liger-Kernel
+pr_title: '[NPU] Optimize KLDiv backward kernel performance'
+description: Extended Triton persistent-loop backward kernel that additionally takes
+  `grad_output_ptr` and a `reduction` constexpr, loading grad_output once as a scalar
+  for reduced losses (or streaming a per-element tile for reduction='none'), multiplying
+  in-kernel, and applying the batchmean/mean normalization before storing, so the
+  wrapper simply returns `new_grads` with no post-processing passes; block-size heuristic
+  (`get_optimal_block_size`) is adjusted with an `is_scalar_grad_output` flag to account
+  for the extra streamed tile.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: linkedin/Liger-Kernel#1130
+variant_key: kldiv_backward_fused_grad_scale_reduction
+focus:
+  target: '`_kldiv_kernel_backward` (Triton JIT kernel) and its launcher `kldiv_backward_triton`
+    in src/liger_kernel/ops/backends/_ascend/ops/kl_div.py. The PR adds a `grad_output_ptr`
+    argument and a `reduction: tl.constexpr` argument so that grad_output scaling
+    (scalar broadcast when `grad_output.numel() == 1`, otherwise a streamed per-element
+    tile) and the reduction normalization (divide by `n_rows` for batchmean, by `n_rows
+    * n_cols` for mean, no-op for sum/none) are applied inside the persistent 2D-tiled
+    kernel loop before `tl.store`, so the gradient is written once fully scaled.'
+  source_baseline: 'The pre-PR version of the SAME FILE at base commit dd2d3a4e12b33c99d9aa7b2faec5b2a997cf345b.
+    The baseline is NOT a PyTorch strawman: it is the already-existing hand-written
+    Triton `_kldiv_kernel_backward` (same persistent 2D-tiling structure, same log_target
+    math, no grad_output/reduction args) followed by PyTorch epilogue tensor ops in
+    `kldiv_backward_triton`: the `torch.equal(grad_output, torch.tensor(1.0, ...))`
+    guard, then `derivative = new_grads * grad_output`, then `derivative = derivative
+    / target.shape[0]` (batchmean) or `/ (target.shape[0] * target.shape[1])` (mean).
+    The before/after must keep the unfused Triton-kernel-plus-PyTorch-epilogue as
+    the BEFORE; the speedup comes from removing those extra full read+write memory
+    passes over the (BT, V) gradient tensor, so a pure-PyTorch baseline would misattribute
+    the gain.'
+  exclusions:
+  - "`_kldiv_kernel_forward` and `kldiv_forward_triton` in the same file \u2014 untouched\
+    \ by this PR; the forward path is not part of the optimization."
+  - "The `is_scalar_grad_output` parameter and multiplier tweak (2.5 vs 3.0) in `get_optimal_block_size`\
+    \ \u2014 a tiling/UB-budget heuristic supporting the one kernel, a micro-variation\
+    \ not separately benchmarkable."
+  - "The scalar vs per-element grad_output branches inside `_kldiv_kernel_backward`\
+    \ \u2014 two input regimes (workloads) of the same fused kernel, not separate\
+    \ variants; benchmark both as shapes/configs."
+  - "The removed `torch.equal(grad_output, torch.tensor(1.0, ...))` last-layer shortcut\
+    \ in `kldiv_backward_triton` \u2014 dead plumbing deleted by the fusion, not its\
+    \ own optimization."
+  - "`LigerKLDivLossFunction.forward` / `.backward` autograd wrapper plumbing (now\
+    \ returning `new_grads` directly instead of `derivative`) \u2014 glue, not a kernel\
+    \ change."
+  - "Follow-up commits b634c15 (remove redundant `has_grad_output` flag) and 35cd421\
+    \ (rename `needs_grad_output_tile` to `is_scalar_grad_output`) \u2014 pure renames/cleanups\
+    \ within the same single kernel."
+architecture: sm80+
+task_format: 1

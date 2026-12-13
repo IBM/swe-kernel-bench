@@ -1,0 +1,52 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/3249
+repo: flashinfer-ai/flashinfer
+pr_title: Add BGMV MoE CUDA kernels for multi-LoRA
+description: 'Two fused CUDA kernels (bgmv_moe_shrink and bgmv_moe_expand) that apply
+  multiple LoRA adapters through MoE expert routing in a single pass: shrink projects
+  input through LoRA-A matrices (compute-bound, async pipelined), and expand projects
+  through LoRA-B matrices and accumulates weighted outputs.'
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#3249 (moe_bgmv_shrink)
+variant_key: moe_bgmv_shrink
+focus:
+  target: '`moe_bgmv_shrink_sliced_kernel` in csrc/bgmv_moe/moe_bgmv_impl.cuh (host
+    launcher `moe_bgmv_shrink_sliced` in the same file; dtype/dim dispatch in `launch_moe_shrink_sliced_kernel`
+    / `bgmv_moe_shrink` in csrc/bgmv_moe/moe_bgmv_ops.cu, exposed as `flashinfer.fused_moe.bgmv_moe.bgmv_moe_shrink`).
+    The compute-bound LoRA-A projection: for each (token, expert) pair it computes
+    y[slice, pair, 0:rank] += x[token] @ lora_a[lora_id, expert].T, where the adapter
+    is selected per-token via `lora_indices` and a `w_ptr` pointer table. Uses RANK_TILE=8
+    rank tiling for X reuse, PAIRS_PER_BLOCK multi-pair blocking (4 for decode, 1
+    for prefill), an NUM_STAGES-deep `cuda::memcpy_async` / cp.async pipeline (3 stages
+    on SM90 with ~216 KB dynamic shared memory raised by cudaFuncSetAttribute, 2 otherwise),
+    vectorized `vec_t` loads and warp shuffle + shared-memory cross-warp reduction
+    into fp32 accumulators.'
+  source_baseline: "No pre-PR implementation exists in flashinfer; this is a brand-new\
+    \ kernel. The BEFORE is the PyTorch reference `reference_moe_bgmv_shrink` in tests/moe/test_bgmv_moe.py,\
+    \ which loops over pairs and does `x_tok @ w_a.t()` per (token, expert) pair after\
+    \ gathering `lora_a_weights[s][lora_id, expert_id]`. A stronger, optional baseline\
+    \ used in benchmarks/bench_bgmv_moe.py is the existing `flashinfer.grouped_mm.grouped_mm_bf16`\
+    \ grouped-GEMM path over (lora_id * num_experts + expert_id) groups, which requires\
+    \ sorting tokens by group first \u2014 note this baseline is an already-fast library\
+    \ kernel, not a strawman."
+  exclusions:
+  - "`moe_bgmv_expand_sliced_kernel` and its launcher `moe_bgmv_expand_sliced` / `bgmv_moe_expand`\
+    \ \u2014 the sibling expand variant."
+  - "The high-level `bgmv_moe` wrapper in flashinfer/fused_moe/bgmv_moe.py that chains\
+    \ shrink then expand \u2014 plumbing over both kernels."
+  - "`fill_w_ptr` pointer-table construction and `slice_start_loc` setup in flashinfer/fused_moe/bgmv_moe.py\
+    \ \u2014 host-side setup, not the kernel."
+  - 'JIT/AOT plumbing: flashinfer/jit/bgmv_moe.py, `gen_bgmv_moe_module` in flashinfer/aot.py,
+    TVM-FFI bindings in csrc/bgmv_moe/moe_bgmv_binding.cu, exports in flashinfer/fused_moe/__init__.py.'
+  - "Dtype/dimension template instantiation files (moe_bgmv_bf16_bf16_bf16.cu, moe_bgmv_fp16_fp16_fp16.cu,\
+    \ moe_bgmv_fp32_bf16_bf16.cu, moe_bgmv_fp32_fp16_fp16.cu) and the FOR_MOE_ALL_WIDE_NARROW\
+    \ macro lists in moe_bgmv_config.h \u2014 dtype/shape coverage, i.e. workloads\
+    \ not variants."
+  - "Tuning constants in csrc/bgmv_moe/kernel_config.h (tx/ty/vec_size/rank_tile/PPB/stages)\
+    \ and the decode-vs-prefill PPB+stage selection \u2014 micro-variations of this\
+    \ same kernel, not separate optimizations."
+  - "Tests in tests/moe/test_bgmv_moe.py, benchmarks/bench_bgmv_moe.py, benchmarks/routines/moe.py\
+    \ (`testBgmvMoe`), benchmarks/routines/flashinfer_benchmark_utils.py, scripts/task_jit_run_tests_part5.sh\
+    \ \u2014 test/bench/CI harness."
+architecture: sm90+
+task_format: 1

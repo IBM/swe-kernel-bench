@@ -1,0 +1,40 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/673
+repo: linkedin/Liger-Kernel
+pr_title: element-wise-DyT faster than the origin LigerDyT
+description: An element-wise Triton forward/backward kernel for Dynamic Tanh (DyT)
+  that uses a 2D grid over (column blocks, rows) instead of per-row processing, with
+  optional beta support and SM-count-based reduction for backward gradient accumulation.
+source_type: triton
+target_type: triton
+name: linkedin/Liger-Kernel#673 (dyt_fwd_elementwise)
+variant_key: dyt_fwd_elementwise
+focus:
+  target: '`_dyt_fwd_kernel` and its launcher `liger_dyt_fwd` in src/liger_kernel/ops/dyt.py
+    after this PR: a purely element-wise DyT forward (y = gamma * tanh(alpha * x)
+    [+ beta]) launched on a 2D grid `(cdiv(N, BLOCK_N), M)` so a row is split across
+    programs, with a `HAVE_BETA: tl.constexpr` branch that skips the beta load/add
+    when beta is None, hand-picked BLOCK_N (2048 for N>=4096 else 1024), num_warps=4,
+    num_stages=1, and int64 offset casting.'
+  source_baseline: "The pre-PR `_dyt_fwd_kernel` / `liger_dyt_fwd` in the same file\
+    \ src/liger_kernel/ops/dyt.py \u2014 an existing hand-written Triton kernel, NOT\
+    \ a PyTorch strawman. The baseline launches one program per row (`grid = (n_rows,)`)\
+    \ with `BLOCK_SIZE, num_warps = calculate_settings(n_cols)` covering the whole\
+    \ feature dim in one block, always loads beta, and uses row-stride pointer arithmetic.\
+    \ Extract the BEFORE from the pre-PR revision of dyt.py; the eager PyTorch `TorchDyT`\
+    \ in test/transformers/test_dyt.py is only a correctness reference, not the performance\
+    \ baseline."
+  exclusions:
+  - "`_dyt_bwd_kernel` / `liger_dyt_bwd` \u2014 the backward rewrite is the sibling\
+    \ variant `dyt_bwd_persistent`."
+  - "benchmark/scripts/benchmark_dyt.py rewiring (x-axis switched from BT to hidden_size,\
+    \ beta loop, bfloat16) \u2014 benchmark plumbing."
+  - "test/transformers/test_dyt.py changes: `TorchDyT` refactor into `torch_dyt_with_beta`\
+    \ / `torch_dyt_without_beta` and the new `beta` parametrization \u2014 tests only."
+  - "src/liger_kernel/transformers/dyt.py: `LigerDyT.__init__(beta=True)` making beta\
+    \ an optional `nn.Parameter` and the `extra_repr` string \u2014 module plumbing/API,\
+    \ not a kernel optimization."
+  - "The commented-out `@triton.autotune` config blocks above both kernels \u2014\
+    \ dead code, and tile-size/num_warps choices are workloads, not variants."
+  - '`ctx.save_for_backward(x, alpha, gamma, beta)` autograd bookkeeping in `LigerDyTFunction`.'
+architecture: sm80+
+task_format: 1

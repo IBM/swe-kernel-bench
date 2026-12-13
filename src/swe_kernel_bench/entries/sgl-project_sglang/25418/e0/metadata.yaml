@@ -1,0 +1,51 @@
+pr_url: https://github.com/sgl-project/sglang/pull/25418
+repo: sgl-project/sglang
+pr_title: integrate flash_mla_sparse_fwd
+description: 'A Triton kernel that dequantizes the DeepSeek v4 paged KV cache: one
+  program per token loads the page-table entry, decodes 7 fp8 nope tiles using ue8m0
+  power-of-two scales, and copies the bf16 rope tail directly into a bf16 output workspace.'
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#25418 (dequantize_k_cache_paged)
+variant_key: dequantize_k_cache_paged
+focus:
+  target: '`_dequantize_k_cache_paged_kernel` and its wrapper `dequantize_k_cache_paged`
+    in python/sglang/srt/layers/attention/dsv4/dequant_k_cache.py (new file). One
+    Triton program per token gathers a token from the DeepSeek-V4 paged KV cache (uint8
+    storage: 448 fp8 nope + 64 bf16 rope = 576 bytes per token, plus 7 ue8m0 per-64-element
+    scales padded to 8 bytes, laid out per page as all-tokens-data then all-tokens-scales)
+    and writes a dequantized (num_tokens, 1, 512) bf16 row. It decodes page_idx/in_page
+    from the token slot, loads each of the 7 nope tiles via tl.static_range, applies
+    the ue8m0 scale as tl.exp2(scale_u8 - 127), and copies the rope tail through a
+    bf16 view. Writes through out.stride(0) so it can target a slice of a preallocated
+    workspace.'
+  source_baseline: "`dequantize_k_cache_paged_ref` in the same new file \u2014 a pure-PyTorch\
+    \ vectorized-indexing reference that decodes the identical paged byte layout (flat\
+    \ uint8/fp8/bf16 views, gather of nope bytes and scale bytes, exp2 scale, repeat_interleave\
+    \ to 448, bf16 rope gather). It is the explicit correctness oracle in the file's\
+    \ `__main__` self-test (assert_close with atol=0, rtol=0). This is a genuinely\
+    \ new operation with no pre-PR kernel: before this PR the prefill path called\
+    \ `flash_mla_with_kvcache`, which consumed the quantized cache in place and never\
+    \ materialized a dequantized bf16 workspace, so the torch reference is the correct\
+    \ BEFORE."
+  exclusions:
+  - "`_combine_topk_swa_indices_kernel` in dsv4/sparse_prefill_utils.py \u2014 a separate\
+    \ variant."
+  - "`_build_swa_token_ids_kernel` in dsv4/sparse_prefill_utils.py \u2014 a separate\
+    \ variant."
+  - "`flash_mla_sparse_fwd` itself \u2014 a pre-existing prebuilt CUDA op from sgl_kernel.flash_mla,\
+    \ not authored or modified by this PR; the PR only calls it."
+  - "`_forward_prefill_sparse` in deepseek_v4_backend.py and the `SparsePrefillChunkCache`\
+    \ dataclass (build/ensure_c128/ensure_c4/combine_c4_layer) \u2014 orchestration\
+    \ and workspace/metadata caching plumbing, not a kernel."
+  - "The `SGLANG_OPT_FLASHMLA_SPARSE_PREFILL` env flag in environ.py and the `_LARGE_INDEXER_QUERY_THRESHOLD`\
+    \ routing in metadata.py / deepseek_v4_backend.py \u2014 feature gating and a\
+    \ bug workaround for issue #25484."
+  - "The `c4_sparse_raw_indices` field additions in DSV4AttnMetadata and the `raw_indices`\
+    \ hookup in dsv4/indexer.py \u2014 metadata plumbing."
+  - "The `use_jit_indexer` switch in dsv4/metadata.py `__post_init__` \u2014 selects\
+    \ between two pre-existing `get_paged_mqa_logits_metadata` implementations, no\
+    \ new kernel."
+  - "The `__main__` self-test block in dequant_k_cache.py \u2014 a test harness."
+architecture: sm90+
+task_format: 1

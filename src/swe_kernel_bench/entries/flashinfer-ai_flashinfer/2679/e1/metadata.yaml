@@ -1,0 +1,42 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2679
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat(gdn): add BF16 state kernel with MTP support beyond T>4 with intermediate
+  caching.'
+description: A CuTe DSL GDN decode kernel with BF16 hidden state storage (FP32 in
+  registers), cooperative warp-per-V-row design with cp.async pipelined TILE_V=8 x
+  TILE_K=128 tiles, providing T=1 and MTP (T>1) variants with intermediate state caching
+  and an ILP-optimized path for BS>=32.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#2679 (gdn_decode_bf16state_ilp)
+variant_key: gdn_decode_bf16state_ilp
+focus:
+  target: '`gdn_decode_bf16state_ilp_kernel` in flashinfer/gdn_kernels/gdn_decode_bf16_state.py,
+    launched via `run_gdn_decode_bf16state_ilp` from the `gated_delta_rule` (T=1)
+    entry point when B >= ILP_BATCH_THRESHOLD (16). Single-token GDN gated-delta-rule
+    decode with BF16 H state in memory / FP32 in registers, using ILP over 8 V-rows
+    per thread group with tile_v selected from {32,64,128} for occupancy.'
+  source_baseline: "The pre-PR CuTe DSL T=1 kernels this replaces: `gated_delta_rule_decode_kernel_seqlen1`\
+    \ (with `gated_delta_rule_launch_seqlen1`) and the low-batch `gated_delta_rule_decode_kernel_seqlen1_lowBS_1chunk`\
+    \ in flashinfer/gdn_kernels/gdn_decode_bf16_state.py at merge-base 375a6c97. These\
+    \ are already-optimized hand-written 32x128 H-chunk kernels (persistent K in registers,\
+    \ async H loads via `load_h_chunk_async`, SMEM H staging, `cross_warp_reduce_single/two`)\
+    \ \u2014 NOT a PyTorch strawman; do not invent a naive high-level BEFORE. The\
+    \ reference recurrence in tests/gdn/test_decode_delta_rule.py is only a correctness\
+    \ oracle."
+  exclusions:
+  - "`gdn_decode_bf16state_mtp_kernel` and `run_gdn_decode_bf16state_mtp` \u2014 the\
+    \ multi-token (T>=1) kernel, a separate sibling variant, including the B < 16\
+    \ fallback where `gated_delta_rule` delegates to `gated_delta_rule_mtp`."
+  - "`gdn_decode_bf16state_cooprow_kernel` and `run_gdn_decode_bf16state_cooprow`\
+    \ \u2014 defined but unreachable from any dispatch path (dead code), so not benchmarkable."
+  - "`_select_tile_v_for_batch` heuristic and the `_compiled_kernels_ilp` cache \u2014\
+    \ launcher/config plumbing for this same kernel, not a variant."
+  - Dispatch plumbing in flashinfer/gdn_decode.py and re-exports/aliases in flashinfer/gdn_kernels/__init__.py.
+  - 'Renames only: `gdn_decode_klast_bf16_state_*` -> `gdn_decode_bf16_state_*` in
+    benchmarks and tests.'
+  - tests/gdn/test_decode_delta_rule.py additions (`_test_gdn_decode_bf16_state_t1_kernel`)
+    and benchmarks/bench_gdn_decode.py harness changes.
+  - "The maxrregcount=64 ptxas option for tile_v<128 \u2014 a compile-flag micro-variation."
+architecture: sm90+
+task_format: 1

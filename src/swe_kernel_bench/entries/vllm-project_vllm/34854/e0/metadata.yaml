@@ -1,0 +1,40 @@
+pr_url: https://github.com/vllm-project/vllm/pull/34854
+repo: vllm-project/vllm
+pr_title: '[Model Runner V2] Use FP32 for Gumbel Noise'
+description: The optimized Triton kernel computes Gumbel noise entirely in FP32 (clamping
+  u with tl.maximum(u, 1e-7) instead of using FP64 and epsilon adds) and replaces
+  the separate tl.argmax/tl.max calls with a single tl.max(..., return_indices=True)
+  reduction, producing the same per-block max value and token index outputs.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#34854
+variant_key: gumbel_sample_kernel
+focus:
+  target: "`_gumbel_sample_kernel` (and its `gumbel_sample` launcher) in vllm/v1/worker/gpu/sample/gumbel.py\
+    \ \u2014 the fused Triton kernel that generates Gumbel noise, optionally applies\
+    \ temperature, and emits per-block (max, argmax) partials for sampling. The PR's\
+    \ AFTER keeps the whole noise+argmax computation in FP32 (`u = tl.rand(...)`,\
+    \ `u = tl.maximum(u, 1e-7)`, `gumbel_noise = -tl.log(-tl.log(u))`) and fuses the\
+    \ block reduction into a single `tl.max(logits, axis=0, return_indices=True)`."
+  source_baseline: "The pre-PR version of this same Triton kernel in vllm/v1/worker/gpu/sample/gumbel.py,\
+    \ which is an already-working hand-written Triton kernel \u2014 NOT a PyTorch\
+    \ strawman. The BEFORE casts the uniform sample to FP64 (`r = tl.rand(gumbel_seed,\
+    \ block).to(tl.float64)`), computes `-tl.log(-tl.log(r + 1e-20) + 1e-20)` in FP64\
+    \ then casts back to FP32, and performs two separate block reductions `tl.argmax(logits,\
+    \ axis=0)` and `tl.max(logits, axis=0)`. Benchmark the pre-PR kernel against the\
+    \ post-PR kernel over the same inputs (the PR reports up to ~50% speedup at large\
+    \ batch sizes, e.g. batch 1024 x vocab 200k, FP32 logits)."
+  exclusions:
+  - "`_temperature_kernel` / `apply_temperature` in the same file \u2014 untouched\
+    \ by this PR."
+  - "The post-kernel PyTorch epilogue in `gumbel_sample` (`local_max.argmax(dim=-1)`\
+    \ + `local_argmax.gather`) \u2014 unchanged plumbing, not part of the optimization."
+  - "The docstring/comment-only change of the `idx_mapping`/`temperature`/`seed` shape\
+    \ annotations from `[num_reqs]` to `[max_num_reqs]` \u2014 a comment fix with\
+    \ no compute effect."
+  - 'Do not treat the FP64->FP32 Gumbel-noise change and the merged `tl.max(..., return_indices=True)`
+    reduction as two variants: they are two edits inside one kernel body with no separate
+    selectability and a single combined before/after.'
+architecture: sm70+
+task_format: 1

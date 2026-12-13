@@ -1,0 +1,45 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/169
+repo: linkedin/Liger-Kernel
+pr_title: '[Operators] LayerNorm Kernels + LigerLayerNorm'
+description: Triton fused LayerNorm forward and backward kernels with per-row parallelism
+  in forward and per-SM accumulation for weight/bias gradients in backward
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#169
+variant_key: liger_layer_norm
+focus:
+  target: "`LigerLayerNormFunction` in src/liger_kernel/ops/layer_norm.py \u2014 a\
+    \ fused Triton LayerNorm autograd op comprising the `_layer_norm_forward` kernel\
+    \ (one program per row: computes mean/variance, applies rsqrt normalization plus\
+    \ weight/bias affine, and saves Mean/RSTD) and the `_layer_norm_backward` kernel\
+    \ (grid of sm_count programs, each looping over `rows_per_program` rows to compute\
+    \ DX and accumulate per-program partial DW/DB, later reduced by `_DW.sum(dim=0)`/`_DB.sum(dim=0)`).\
+    \ Exposed as the `LigerLayerNorm` nn.Module in src/liger_kernel/transformers/layer_norm.py."
+  source_baseline: "`torch.nn.LayerNorm` (eager PyTorch), which is what this new op\
+    \ replaces and is validated against \u2014 test/transformers/test_layer_norm.py\
+    \ compares `LigerLayerNorm` output and weight/bias/input grads to `torch.nn.LayerNorm`,\
+    \ and benchmark/benchmark_layer_norm.py benchmarks 'liger' against the 'huggingface'\
+    \ (`torch.nn.LayerNorm`) and 'torch_compile' (`torch.compile(torch_ln)`) providers.\
+    \ There is no pre-existing LayerNorm kernel in the repo \u2014 layer_norm.py is\
+    \ a new file, so the baseline is the high-level PyTorch module, not a prior hand-written\
+    \ kernel."
+  exclusions:
+  - 'Do not treat `_layer_norm_forward` and `_layer_norm_backward` as separate variants:
+    they are one autograd op, since the backward consumes the Mean/RSTD tensors saved
+    by the forward. Forward-only vs. forward+backward are benchmark modes of this
+    single variant, not distinct optimizations.'
+  - 'The `LigerLayerNorm` nn.Module in src/liger_kernel/transformers/layer_norm.py:
+    thin nn.Parameter/`init_fn` plumbing over `LigerLayerNormFunction`, not a separate
+    optimization.'
+  - 'benchmark/benchmark_layer_norm.py and the checked-in benchmark artifacts under
+    benchmark/layer_norm_speed/ and benchmark/layer_norm_memory/ (CSV, PNG, results.html):
+    reporting harness and result data, not kernel code.'
+  - 'test/transformers/test_layer_norm.py: correctness test only.'
+  - 'The `rsqrt` import-path shim guarded by `compare_version("triton", operator.ge,
+    "3.0.0")` and the reuse of `calculate_settings`/`ensure_contiguous` from liger_kernel.ops.utils:
+    compatibility plumbing and launch-config helpers for this one kernel.'
+  - 'BLOCK_SIZE / num_warps choices from `calculate_settings` and the float32-vs-bfloat16
+    `triton_dtype` selection: micro-variations and workload dtypes of the same kernel,
+    not separate variants.'
+architecture: sm70+
+task_format: 1

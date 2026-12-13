@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/7386
+repo: vllm-project/vllm
+pr_title: '[Kernel] [Triton] [AMD] Adding Triton implementations awq_dequantize and
+  awq_gemm to support AWQ'
+description: Triton kernels implementing 4-bit AWQ dequantization (unpacking int32-packed
+  weights with per-group scales/zeros) and AWQ GEMM (fused dequantize + matmul with
+  split-K parallelism).
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#7386 (awq_dequantize_triton)
+variant_key: awq_dequantize_triton
+focus:
+  target: "`awq_dequantize_kernel` (and its `awq_dequantize_triton` launcher) in the\
+    \ new file vllm/model_executor/layers/quantization/awq_triton.py \u2014 a 2D-tiled\
+    \ Triton kernel that unpacks an int32 [K, M//8] AWQ qweight tensor into a dense\
+    \ [K, M] fp16 tensor: builds the reverse-AWQ order tensor [0,4,1,5,2,6,3,7], derives\
+    \ per-nibble shifts, applies `(w >> shifts) & 0xF`, subtracts the identically-unpacked\
+    \ zeros, multiplies by the per-group scales, and stores."
+  source_baseline: The PyTorch reference `awq_dequantize_torch` in tests/kernels/test_awq_triton.py
+    added by this PR (bitwise_right_shift over `shifts`, `reverse_awq_order` gather,
+    mask to 4 bits, `repeat_interleave` of scales/zeros by group_size, then `(iweights
+    - zeros) * scales`). The pre-PR production path was the existing hand-written
+    CUDA op `torch.ops._C.awq_dequantize` (csrc/quantization/awq/gemm_kernels.cu);
+    this Triton kernel is a portability replacement for it, so if that op is used
+    as the BEFORE it must be treated as an already-optimized kernel rather than a
+    naive reference.
+  exclusions:
+  - "`awq_gemm_kernel` / `awq_gemm_triton` \u2014 the fused dequant+GEMM kernel is\
+    \ a separate variant."
+  - "The `envs.VLLM_USE_TRITON_AWQ` dispatch added to `awq_dequantize`/`awq_gemm`\
+    \ in vllm/_custom_ops.py \u2014 plumbing."
+  - "The new `VLLM_USE_TRITON_AWQ` env var definition in vllm/envs.py \u2014 configuration\
+    \ only."
+  - "vllm/config.py changes adding \"awq\" to `rocm_supported_quantization` and the\
+    \ ROCm auto-enable warning \u2014 enablement logic, not a kernel."
+  - "tests/kernels/test_awq_triton.py itself \u2014 tests; only `awq_dequantize_torch`\
+    \ is reused as the baseline."
+  - "The `block_size_x`/`block_size_y` defaults (32x32) and the supported `AWQ_TRITON_SUPPORTED_GROUP_SIZES`\
+    \ list \u2014 tile/group-size workload parameters of this same kernel."
+architecture: sm70+
+task_format: 1

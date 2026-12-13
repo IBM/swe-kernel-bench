@@ -1,0 +1,44 @@
+pr_url: https://github.com/vllm-project/vllm/pull/21083
+repo: vllm-project/vllm
+pr_title: '[Perf] Cuda Kernel for Per Token Group Quant'
+description: CUDA kernel that performs per-token-group FP8 (E4M3) quantization with
+  support for row/column-major scale layouts and optional UE8M0 scale, using shared
+  memory caching and warp-shuffle absmax reduction
+source_type: triton
+target_type: cuda
+name: vllm-project/vllm#21083
+variant_key: per_token_group_quant_8bit
+focus:
+  target: "`per_token_group_quant_8bit_kernel` in csrc/quantization/fp8/per_token_group_quant.cu\
+    \ (new file) \u2014 a CUDA kernel computing per-token-group FP8 (e4m3) quantization:\
+    \ 16 threads per group cooperatively load a group into shared memory while accumulating\
+    \ absmax, reduce absmax via `GroupReduceMax` warp shuffles, derive the group scale,\
+    \ then re-read from shared memory to write the quantized 8-bit output. Includes\
+    \ its `per_token_group_quant_8bit` / `per_token_group_quant_fp8` host launcher\
+    \ in the same file and the dispatch added in vllm/model_executor/layers/quantization/utils/fp8_utils.py::per_token_group_quant_fp8."
+  source_baseline: "The pre-PR Triton implementation, which is NOT a naive strawman\
+    \ \u2014 it is the existing tuned Triton kernel pair kept in the same file as\
+    \ the fallback path: `_per_token_group_quant_fp8` (row-major scales) and `_per_token_group_quant_fp8_colmajor`\
+    \ (column-major scales) in vllm/model_executor/layers/quantization/utils/fp8_utils.py,\
+    \ launched with grid (M,) where M = x.numel() // group_size, BLOCK = next_power_of_2(group_size).\
+    \ Before this PR `per_token_group_quant_fp8` always took that Triton path; after\
+    \ the PR the CUDA kernel is preferred when `current_platform.is_cuda() and x.is_contiguous()`.\
+    \ Benchmark the CUDA kernel against that Triton path (which the new test tests/kernels/quantization/test_per_token_group_quant.py\
+    \ also uses as the reference), not against a hand-written PyTorch reduction."
+  exclusions:
+  - "The `IS_COLUMN_MAJOR` template specialization (column-major vs row-major scale\
+    \ layout) \u2014 a layout workload of the same kernel, not a separate variant."
+  - "The `SCALE_UE8M0` template specialization / `exp2f(ceilf(log2f(...)))` power-of-two\
+    \ scale rounding \u2014 a compile-time flag on the same kernel, not a separate\
+    \ variant."
+  - "`GroupReduceMax` in per_token_group_quant.cu \u2014 an inline device helper of\
+    \ this one kernel, not independently benchmarkable."
+  - "The `groups_per_block` selection heuristic and `LAUNCH_KERNEL` macro in `per_token_group_quant_8bit`\
+    \ \u2014 launcher/config for this same kernel."
+  - 'Op registration plumbing: `per_token_group_fp8_quant` in csrc/torch_bindings.cpp,
+    the declaration in csrc/ops.h, and the source entry in CMakeLists.txt.'
+  - "The `use_ue8m0` argument threading and scale-tensor allocation reshuffle in fp8_utils.py::per_token_group_quant_fp8\
+    \ \u2014 plumbing, no compute change."
+  - The new correctness test tests/kernels/quantization/test_per_token_group_quant.py.
+architecture: sm90+
+task_format: 1

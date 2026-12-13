@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/23791
+repo: vllm-project/vllm
+pr_title: '[Kernel] cuda kernels for upcoming decode context parallel feature'
+description: 'Two CUDA kernels supporting decode context parallelism: (1) cp_fused_concat_and_cache_mla
+  fuses token selection via indices with concat-and-cache of kv_c and k_pe into the
+  MLA kv-cache with optional FP8 conversion; (2) cp_gather_cache gathers per-sequence
+  tokens from a paged kv-cache into a contiguous destination using a block table,
+  cumulative seq lens, and optional per-batch seq_starts offsets not necessarily aligned
+  to block_size.'
+source_type: cuda
+target_type: cuda
+name: vllm-project/vllm#23791 (cp_fused_concat_and_cache_mla)
+variant_key: cp_fused_concat_and_cache_mla
+focus:
+  target: '`vllm::cp_fused_concat_and_cache_mla_kernel` in csrc/cache_kernels.cu (launched
+    via `cp_fused_concat_and_cache_mla` / the `CALL_CP_FUSED_CONCAT_AND_CACHE_MLA`
+    dispatch macro, exposed as `ops.cp_fused_concat_and_cache_mla` in vllm/_custom_ops.py).
+    Writes MLA latent KV into the paged kv_cache while gathering rows through `cp_local_token_select_indices`,
+    so `token_idx = cp_local_token_select_indices[blockIdx.x]` instead of `blockIdx.x`.'
+  source_baseline: 'The unfused three-call sequence this kernel replaces, spelled
+    out in the code comment above `cp_fused_concat_and_cache_mla`: `kv_c.index_select(0,
+    cp_local_token_select_indices)` + `k_pe.squeeze(1).index_select(0, cp_local_token_select_indices)`
+    + the pre-existing `ops.concat_and_cache_mla` op (PyTorch index_select materializing
+    two gathered tensors, then the existing `vllm::concat_and_cache_mla_kernel`).
+    Note the baseline''s final step is already a hand-written CUDA kernel, NOT a pure-PyTorch
+    scatter: the win here is fusing away the two index_select gathers and their intermediate
+    buffers, so the baseline must call the real `concat_and_cache_mla` op rather than
+    a PyTorch strawman reimplementation of cache writing.'
+  exclusions:
+  - "`vllm::cp_gather_cache` and its `cp_gather_cache` launcher in csrc/cache_kernels.cu\
+    \ \u2014 the separate gather variant."
+  - "torch_bindings.cpp op registrations and the `vllm/_custom_ops.py` Python wrappers\
+    \ \u2014 plumbing."
+  - csrc/cache.h declarations and the trailing-newline fix at the end of that file.
+  - The added `#include <c10/cuda/CUDAException.h>`.
+  - "`tests/kernels/attention/test_cp_gather_cache_mla` in tests/kernels/attention/test_cache.py\
+    \ \u2014 a test, and it covers the sibling kernel."
+  - "fp8 vs auto kv_cache_dtype and the `DISPATCH_BY_KV_CACHE_DTYPE` instantiations\
+    \ \u2014 dtype micro-variations of one kernel, i.e. workloads."
+architecture: sm80+
+task_format: 1

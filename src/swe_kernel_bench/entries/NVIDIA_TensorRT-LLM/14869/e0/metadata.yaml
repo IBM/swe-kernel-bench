@@ -1,0 +1,52 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/14869
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[None][perf] Use a Triton kernel for Cpp mamba hybrid state update'
+description: A Triton kernel `_promote_mamba_state_kernel` that, for each (layer,
+  gen) pair, gathers the accepted draft-step SSM/conv state from a dense intermediate
+  buffer and scatters it through the real strides of the destination pool view, using
+  a 2D grid over (layer*gen, tile) with int64 address math to avoid overflow.
+source_type: pytorch
+target_type: triton
+name: NVIDIA/TensorRT-LLM#14869
+variant_key: promote_mamba_state
+focus:
+  target: "`_promote_mamba_state_kernel` (and its wrapper `_promote_mamba_state_triton`)\
+    \ added in tensorrt_llm/_torch/pyexecutor/mamba_cache_manager.py \u2014 a Triton\
+    \ gather->scatter that copies each generation request's accepted draft-step recurrent\
+    \ state from the dense per-request intermediate buffer `intermediate[num_layers,\
+    \ max_batch, T, *state_shape]` into the unified C++ recurrent-state pool view\
+    \ `dst[num_layers, num_blocks, *state_shape]`, whose block dim is non-contiguous\
+    \ (the pool interleaves `ssm_bytes | conv_bytes` per block). One program copies\
+    \ a BLOCK-sized tile of one (layer, gen) pair's contiguous inner state; grid =\
+    \ (num_layers*num_gens, cdiv(count, BLOCK)); int64 offset math avoids int32 overflow\
+    \ on the O(1e8) per-layer strides."
+  source_baseline: "The pre-PR eager PyTorch advanced-indexing path in the non-replay\
+    \ branch of `CppMambaHybridCacheManager.update_mamba_states` in the same file\
+    \ (base commit 328ef0bda6fc): `accepted_ssm = self.intermediate_ssm_states[:,\
+    \ src_state_indices, num_accepted_draft_tokens]; self.all_ssm_states[:, state_indices_d,\
+    \ :] = accepted_ssm` and the identical two lines for `intermediate_conv_states`/`all_conv_states`.\
+    \ That is a high-level gather + strided assignment scatter (many element-wise\
+    \ indexing kernels, far below HBM bandwidth) \u2014 NOT an existing hand-written\
+    \ CUDA/Triton kernel, so a PyTorch-indexing baseline is the correct BEFORE here.\
+    \ It must operate on a genuinely strided, dtype-reinterpreted destination view\
+    \ built the way `_setup_states` builds it (uint8 pool of shape [layers, blocks,\
+    \ ssm_bytes+conv_bytes], sliced then `.view(dtype).view(shape)`), otherwise the\
+    \ benchmark measures a contiguous copy and misses the point of the optimization."
+  exclusions:
+  - "The second call site `_promote_mamba_state_triton(self.all_conv_states, self.intermediate_conv_states,\
+    \ ...)` \u2014 the same kernel on conv-state shapes; a workload/shape variation\
+    \ of this one variant, not a separate variant."
+  - "The replay-path bookkeeping in `update_mamba_states` (`slots = state_indices_d.long()`,\
+    \ `prev_num_accepted_tokens[slots] = ...`, `cache_buf_idx[slots] = 1 - ...`) \u2014\
+    \ tiny [num_gens] scalar index updates, refactored only to hoist the `.long()`\
+    \ cast; not bandwidth-bound and not part of this optimization."
+  - "The `.to(torch.int32)` casts on `num_accepted_draft_tokens` and `state_indices_d`\
+    \ \u2014 index-dtype plumbing required by the kernel signature, not an optimization."
+  - "The `@nvtx_range(\"hybrid_update_mamba_states\")` decorator added to `update_mamba_states`\
+    \ \u2014 profiling instrumentation only."
+  - "The `import triton` / `import triton.language as tl` additions and the removed\
+    \ `torch.compile` explanatory comment \u2014 plumbing and docs."
+  - "tests/unittest/_torch/executor/test_mamba_cache_manager.py \u2014 existing test\
+    \ coverage referenced by the PR, not a kernel."
+architecture: sm80+
+task_format: 1

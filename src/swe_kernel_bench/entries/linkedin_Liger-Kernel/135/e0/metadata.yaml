@@ -1,0 +1,42 @@
+pr_url: https://github.com/linkedin/Liger-Kernel/pull/135
+repo: linkedin/Liger-Kernel
+pr_title: custom Embedding kernel
+description: Triton forward and backward kernels implementing embedding lookup (gather
+  of rows by indices) and gradient accumulation via atomic_add into the weight gradient
+source_type: pytorch
+target_type: triton
+name: linkedin/Liger-Kernel#135
+variant_key: liger_embedding
+focus:
+  target: 'The Triton embedding op in `src/liger_kernel/ops/experimental/embedding.py`:
+    `embedding_forward_kernel` (tiled 2D gather of rows from the embedding table)
+    and `embedding_backward_kernel` (tiled `tl.atomic_add` scatter into `grad_weight`),
+    driven by `LigerEmbeddingFunction.forward`/`.backward`, which allocate the output/`grad_weight`,
+    pick `BLOCK_SIZE_M`/`BLOCK_SIZE_N` and launch on a 2D (tokens x embedding_dim)
+    grid.'
+  source_baseline: 'PyTorch''s built-in `torch.nn.Embedding` (equivalently `F.embedding`
+    / `torch.index_select` gather plus its autograd scatter-add backward). This is
+    a brand-new file, so there is no pre-PR Liger kernel: the baseline is the eager
+    `nn.Embedding` that `LigerEmbedding` is a drop-in replacement for, and it is exactly
+    what `test/transformers/test_embedding.py` checks forward output and `weight.grad`
+    against, and what `benchmark/benchmark_embedding.py` compares against under the
+    `huggingface` provider.'
+  exclusions:
+  - "`LigerEmbedding` nn.Module in `src/liger_kernel/transformers/experimental/embedding.py`\
+    \ \u2014 thin plumbing that wraps the autograd function to match the `nn.Embedding`\
+    \ API."
+  - "The `padding_idx` handling in `LigerEmbedding.forward` (the `embedded.clone()`\
+    \ + `embedded[indices == padding_idx] = 0` masking) \u2014 pure PyTorch post-processing\
+    \ outside the kernels, not part of the optimization."
+  - "`benchmark/benchmark_embedding.py` and all generated artifacts under `benchmark/embedding_speed/`\
+    \ and `benchmark/embedding_memory/` (CSVs, PNGs, `results.html`) \u2014 benchmark\
+    \ harness and results, not code under test."
+  - "`test/transformers/test_embedding.py` \u2014 correctness test only; use it to\
+    \ derive the reference, not as a variant."
+  - "The `forward`-only vs `full` (forward+backward) benchmark modes and the BERT\
+    \ vs LLaMA-3 shape sets (B/T/D) \u2014 workloads of this single op, not separate\
+    \ variants."
+  - "The `@ensure_contiguous` decorator and `indices.view(-1)` / `output.view(*ori_shape,\
+    \ -1)` reshaping \u2014 plumbing around the kernel launches."
+architecture: sm70+
+task_format: 1

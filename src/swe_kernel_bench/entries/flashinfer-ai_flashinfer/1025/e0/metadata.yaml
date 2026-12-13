@@ -1,0 +1,42 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/1025
+repo: flashinfer-ai/flashinfer
+pr_title: 'feat: ragged tensor padding kernel for blackwell kernel alignment'
+description: 'Two Triton kernels: one computes per-row padded lengths and another
+  copies each row of a ragged tensor into a padded layout where each row length is
+  rounded up to a multiple of N (e.g., 128/256), with optional zero-fill; plus an
+  inverse pack kernel.'
+source_type: pytorch
+target_type: triton
+name: flashinfer-ai/flashinfer#1025 (pad_ragged_tensor_to_multiple_of)
+variant_key: pad_ragged_tensor_to_multiple_of
+focus:
+  target: 'The `pad_ragged_tensor_to_multiple_of` path added in flashinfer/triton/format_conversion.py:
+    the Triton kernel `_pad_ragged_tensor` (row-per-program copy of each ragged row
+    into its aligned slot, plus optional `fill_zeros` zero-fill of the pad region),
+    together with the `_compute_padded_indptr` kernel and the `torch.cumsum` scan
+    that produce the padded indptr. Rounds each row length up to `multiple_of` (128/256)
+    for Blackwell attention kernels.'
+  source_baseline: "The PyTorch reference `pad_ragged_tensor_to_multiple_of_pytorch_fill_zeros`\
+    \ added in tests/test_format_conversion.py, which this kernel is checked against:\
+    \ it computes `padded_lengths` with `torch.cumsum` and then loops over rows in\
+    \ Python, doing one `torch.zeros` allocation plus a slice assignment `padded_ragged_tensor[padded_row_start\
+    \ : padded_row_start + row_length] = ragged_tensor[row_start:row_end]` per row.\
+    \ This is a brand-new op \u2014 there is no pre-PR in-repo implementation and\
+    \ no pre-existing hand-written kernel, so the per-row PyTorch slicing loop is\
+    \ the legitimate baseline."
+  exclusions:
+  - "`pack_ragged_tensor` / `_pack_ragged_tensor` in flashinfer/triton/format_conversion.py\
+    \ \u2014 the inverse unpad operation, a separate variant."
+  - "`pack_ragged_tensor_pytorch` in tests/test_format_conversion.py \u2014 baseline\
+    \ belonging to the sibling pack variant."
+  - "The re-exports added in flashinfer/triton/__init__.py \u2014 plumbing."
+  - "benchmarks/bench_pad_ragged_tensor.py \u2014 a `do_bench` harness, not an optimization."
+  - "tests/test_format_conversion.py test bodies (`test_pad_ragged_tensor_to_multiple_of`,\
+    \ `test_pack_ragged_tensor`) \u2014 correctness tests."
+  - "The `max_power_of_2_leq` helper and the `BLOCK_SIZE=min(max_power_of_2_leq(dim),\
+    \ 16384)` / `num_stages=2` launch config \u2014 tuning of the same kernel, a workload\
+    \ knob rather than a variant."
+  - "The `fill_zeros` constexpr toggle \u2014 a micro-variation of the same kernel,\
+    \ not a separate variant."
+architecture: sm70+
+task_format: 1

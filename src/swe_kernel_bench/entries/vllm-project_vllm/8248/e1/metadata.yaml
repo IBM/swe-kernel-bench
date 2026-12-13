@@ -1,0 +1,42 @@
+pr_url: https://github.com/vllm-project/vllm/pull/8248
+repo: vllm-project/vllm
+pr_title: '[Kernel] [Triton] Memory optimization for awq_gemm and awq_dequantize,
+  2x throughput'
+description: The optimized Triton kernels load each packed weight/zero element exactly
+  once at reduced tile shape and then expand them in registers with three successive
+  tl.interleave calls plus tl.broadcast_to for zeros/scales, before unpacking with
+  shifts and dequantizing; logic and outputs are unchanged but global memory traffic
+  is drastically reduced, roughly doubling throughput.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#8248 (awq_dequantize_kernel)
+variant_key: awq_dequantize_kernel
+focus:
+  target: "`awq_dequantize_kernel` (and its launcher `awq_dequantize_triton`) in vllm/model_executor/layers/quantization/awq_triton.py\
+    \ \u2014 unpacks a 4-bit AWQ packed int32 weight matrix into fp16. The optimization\
+    \ loads `qweight` with `offsets_x = pid_x * BLOCK_SIZE_X + tl.arange(0, BLOCK_SIZE_X)`\
+    \ and widens the tile 8x in-register via three `tl.interleave(iweights, iweights)`\
+    \ calls, loads a single zeros/scales row per group (`zero_offsets_y`/`scale_offsets_y`\
+    \ using `tl.arange(0, 1)`) and expands with `tl.interleave` + `tl.broadcast_to((BLOCK_SIZE_Y,\
+    \ BLOCK_SIZE_X * 8))`."
+  source_baseline: "The pre-PR version of the same Triton kernel `awq_dequantize_kernel`\
+    \ in the same file at base commit 1447c97 \u2014 NOT a PyTorch strawman. The baseline\
+    \ is already a working Triton dequantize kernel; it differs only in that it addresses\
+    \ `qweight` with `tl.arange(0, BLOCK_SIZE_X * 8) // 8` and zeros/scales rows with\
+    \ `tl.arange(0, BLOCK_SIZE_Y) // group_size`, so each packed word is fetched 8\
+    \ times and each zero/scale row `group_size` times. For correctness only, output\
+    \ can be compared against `awq_dequantize_torch` in tests/kernels/test_awq_triton.py."
+  exclusions:
+  - "`awq_gemm_kernel` / `awq_gemm_triton` in the same file \u2014 the sibling variant,\
+    \ a different operation (quantized GEMM) with its own before/after."
+  - The unchanged `reverse_awq_order_tensor` / `shifts` computation and the result-offset/store
+    code.
+  - "`BLOCK_SIZE_X` / `BLOCK_SIZE_Y` defaults in `awq_dequantize_triton` \u2014 tile-size\
+    \ workload parameters, not a variant."
+  - "tests/kernels/test_awq_triton.py and its torch reference helpers \u2014 test\
+    \ plumbing, untouched by the PR."
+  - "The throughput benchmark in the PR description (benchmark_throughput.py with\
+    \ Qwen2-7B-Instruct-AWQ) \u2014 end-to-end serving measurement, not a kernel."
+architecture: sm70+
+task_format: 1

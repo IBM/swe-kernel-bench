@@ -1,0 +1,46 @@
+pr_url: https://github.com/sgl-project/sglang/pull/24732
+repo: sgl-project/sglang
+pr_title: '[codex] Optimize LTX2 split rotary kernel'
+description: The same split-RoPE computation restructured to process up to 16 heads
+  per program via a 2D (BLOCK_HEADS, BLOCK_HALF) tile with masked loads/stores, a
+  coarser grid (batch*seq_len, cdiv(num_heads, BLOCK_HEADS)), and num_warps scaled
+  with BLOCK_HEADS, while preserving the original BF16 rounding order.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: sgl-project/sglang#24732
+variant_key: ltx2_split_rotary_head_blocking
+focus:
+  target: '`_ltx2_split_rotary_kernel` and its launcher `apply_ltx2_split_rotary_emb`
+    in python/sglang/jit_kernel/diffusion/triton/ltx2_rotary.py (the file later moved
+    to python/sglang/kernels/ops/diffusion/rope/ltx2_rotary_triton.py). The PR converts
+    the kernel from one program per (batch*token, single head) with a 1D `BLOCK_HALF`
+    vector into a 2D `[BLOCK_HEADS, BLOCK_HALF]` tile that processes up to 16 heads
+    per program, with a 2D mask `(heads[:, None] < num_heads) & (offsets[None, :]
+    < half_dim)`, and changes the launch to `grid = (batch * seq_len, cdiv(num_heads,
+    block_heads))` with `num_warps = min(8, max(1, block_heads))` instead of the fixed
+    `num_warps=1`.'
+  source_baseline: 'The pre-PR version of the SAME Triton kernel `_ltx2_split_rotary_kernel`
+    in python/sglang/jit_kernel/diffusion/triton/ltx2_rotary.py at base commit 3f7e538b2:
+    grid `(batch * seq_len, num_heads)`, scalar `head = tl.program_id(1)`, 1D `offsets
+    = tl.arange(0, BLOCK_HALF)` loads/stores, `num_warps=1`. The baseline is this
+    already-working Triton kernel, NOT a PyTorch strawman. The eager PyTorch path
+    `apply_split_rotary_emb` in python/sglang/multimodal_gen/runtime/models/dits/ltx_2.py
+    (chunk + `addcmul_` with BF16 intermediate rounding) is only the numerical correctness
+    reference the BF16 op order is matched against; it must not be used as the before-timing
+    baseline.'
+  exclusions:
+  - "The eager PyTorch fallback `apply_split_rotary_emb` in dits/ltx_2.py \u2014 correctness\
+    \ reference only, not the perf baseline."
+  - "`apply_interleaved_rotary_emb` / the interleaved RoPE path in dits/ltx_2.py \u2014\
+    \ untouched by this PR."
+  - "The BF16 op-ordering expressions (`(x * cos).to(tl.bfloat16).to(tl.float32)`\
+    \ + fp32 sine term) \u2014 unchanged numerics carried over from the base kernel,\
+    \ not an optimization."
+  - "The shape-validation `ValueError` check and stride plumbing in `apply_ltx2_split_rotary_emb`\
+    \ \u2014 unchanged glue."
+  - "The `num_warps` and `BLOCK_HEADS=min(16, next_power_of_2(num_heads))` tuning\
+    \ choices \u2014 launch-config micro-variations of this one kernel, workloads\
+    \ rather than separate variants."
+architecture: sm80+
+task_format: 1

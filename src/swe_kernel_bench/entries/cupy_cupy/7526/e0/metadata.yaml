@@ -1,0 +1,48 @@
+pr_url: https://github.com/cupy/cupy/pull/7526
+repo: cupy/cupy
+pr_title: Improve symiirorder2 performance
+description: Two new templated CUDA kernels (compute_symiirorder2_fwd_sc and compute_symiirorder2_bwd_sc)
+  compute the forward/backward symmetric starting condition values and validity flags
+  in blocks, allowing early termination once precision is reached.
+source_type: cupy
+target_type: cuda
+name: cupy/cupy#7526 (symiirorder2_bwd_sc)
+variant_key: symiirorder2_bwd_sc
+focus:
+  target: '`compute_symiirorder2_bwd_sc<T>` (plus its `__device__` helper `_compute_symiirorder2_bwd_hs<T>`)
+    in the SYMIIR2_KERNEL RawModule source embedded in cupyx/scipy/signal/_splines.py.
+    One thread per index evaluates `_compute_symiirorder2_bwd_hs` twice, at `idx +
+    l_off + off` and `idx + r_off + off`, sums the two into `out[idx]`, and writes
+    the convergence predicate `valid[idx] = (diff*diff) <= precision`.'
+  source_baseline: 'The pre-PR CuPy elementwise/reshape graph for the symmetric BACKWARD
+    starting conditions inside `symiirorder2` at cupyx/scipy/signal/_splines.py (base
+    commit a390d6c). That baseline is a high-level CuPy expression chain, not a hand-written
+    kernel: for y0 it called the Python `_compute_symiirorder2_bwd_hs(pos, cs, rsq,
+    omega)` over the full `pos = arange(0, input.size+2)` and then paired neighbours
+    via `expand_dims`/`broadcast_to`/`ravel`/`cupy.r_`/`reshape((diff.size-1, 2))`/`sum(-1)`;
+    for y1 it built `diff_pos = cupy.c_[pos-1, pos+2][:-1]` and did `_compute_symiirorder2_bwd_hs(...).sum(axis=-1)`.
+    Both then computed `err = diff*diff` and `all_valid = err <= precision`. The kernel
+    fuses the pair of `hs` evaluations and their sum, removing the materialized broadcast/reshape
+    temporaries, and is parameterized by `(l_off, r_off)` so the single kernel serves
+    both the y0 case `(0, 1)` and the y1 case `(-1, 2)`.'
+  exclusions:
+  - "`compute_symiirorder2_fwd_sc<T>` and `_compute_symiirorder2_fwd_hc<T>` \u2014\
+    \ the forward starting-condition kernel, a separate variant."
+  - "The blocked/early-exit `for i in range(0, input.size + 1, block_sz)` driver loops\
+    \ with `block_sz = 128` and the `if not cupy.isnan(y0): break` short-circuit \u2014\
+    \ search-truncation plumbing around the kernel, not a distinct kernel."
+  - "Calling the same `bwd_sc` kernel twice with `(l_off, r_off) = (0, 1)` versus\
+    \ `(-1, 2)` \u2014 a workload parameter of one kernel, not two variants."
+  - "The `off` argument added to `_find_initial_cond` and its `indices[0] - 1 - off`\
+    \ indexing \u2014 index bookkeeping for the blocked loop."
+  - "`_get_module_func`, the `SYMIIR2_MODULE` RawModule construction, `name_expressions`\
+    \ float/double instantiation, and the `runtime.is_hip` HIP-versus-CUDA include\
+    \ preamble \u2014 build/dispatch plumbing."
+  - "The `cupy.asarray(omega/r/rsq, cs.dtype)` scalar-to-device-array conversions\
+    \ \u2014 argument marshalling required by the RawModule ABI."
+  - "The unchanged `lfilter` calls that apply `cs / (1 - a2*z^-1 - a3*z^-2)` \u2014\
+    \ untouched by this PR."
+  - "`symiirorder1` and the Python `_compute_symiirorder2_fwd_hc` / `_compute_symiirorder2_bwd_hs`\
+    \ helpers left in the file \u2014 unchanged / only vestigially used."
+architecture: sm70+
+task_format: 1

@@ -1,0 +1,52 @@
+pr_url: https://github.com/sgl-project/sglang/pull/24756
+repo: sgl-project/sglang
+pr_title: Optimize ngram decode token table update
+description: A new UpdateTokenTableDecodeKernel that writes one token per request
+  into ne_token_table[row_indices[i]*max_context_len + column_starts[i]], using a
+  flat 1D grid-stride loop optimized for batch_size elements.
+source_type: cuda
+target_type: cuda
+name: sgl-project/sglang#24756
+variant_key: update_token_table_decode
+focus:
+  target: '`UpdateTokenTableDecodeKernel` (and its host launcher `NgramEmbeddingKernel::update_token_table_decode`)
+    in python/sglang/jit_kernel/csrc/ngram_embedding.cuh, exposed as `update_token_table_decode`
+    in python/sglang/jit_kernel/ngram_embedding.py. A decode-only fast path that writes
+    exactly one newly decoded token per request into the ngram embedding token table
+    using a flat grid-stride loop over requests (one thread per request, block size
+    256, grid capped at `kMaxUpdateTokenTableDecodeBlocks = 1024`), with `__restrict__`
+    pointers and no ignore-token scan.'
+  source_baseline: 'The pre-PR path: the existing hand-written CUDA kernel `UpdateTokenTableDecodeKernel`''s
+    general sibling `UpdateTokenTableKernel` in the same file, invoked via `update_token_table(...)`
+    with `req_lens=torch.ones_like(...)` and `ignore_tokens=None` as it was called
+    from `ModelRunner.maybe_update_ngram_token_table` in python/sglang/srt/model_executor/model_runner.py
+    before this PR. NOTE: the baseline is that already-existing CUDA kernel, NOT a
+    PyTorch strawman - do not invent a high-level reference. It launches one 256-thread
+    block per request that stride-loops over `[exclusive start, end)` derived from
+    `req_lens` (a single element when req_lens==1) and runs an inner loop over `ignore_tokens`,
+    so it is heavily underutilized and its block count grows with batch size. The
+    in-repo equivalence check is `test_update_token_table_decode_matches_general`
+    in python/sglang/jit_kernel/tests/test_ngram_embedding.py, which asserts the two
+    produce bitwise-identical token tables for req_lens==1.'
+  exclusions:
+  - 'The int64 index-overflow hardening in `ComputeNGramIdsKernel` and `UpdateTokenTableKernel`
+    (`current_token_offset`/`req_token_table_index`/`current_token_table_index` promoted
+    to `int64_t`, `long*` -> `const int64_t* __restrict__ row_indices`): a correctness/overflow
+    fix to the pre-existing kernels, not the optimization under test.'
+  - The comment-alignment / clang-format-only reflowing of the `ComputeNGramIdsKernel`
+    and `UpdateTokenTableKernel` parameter lists.
+  - 'Python binding plumbing: the `(''update_token_table_decode'', ''&NgramEmbeddingKernel::update_token_table_decode'')`
+    entry in `_jit_ngram_embedding_module` and the `@debug_kernel_api` wrapper in
+    python/sglang/jit_kernel/ngram_embedding.py.'
+  - 'The call-site rerouting in `ModelRunner.maybe_update_ngram_token_table` (python/sglang/srt/model_executor/model_runner.py)
+    from `update_token_table` to `update_token_table_decode`: integration plumbing.'
+  - 'The `TensorMatcher`/`SymbolicSize` shape and dtype validation and the `bs <=
+    0` early return inside the host launcher: argument checking, not compute.'
+  - 'Tests: `test_update_token_table_decode_matches_general` in python/sglang/jit_kernel/tests/test_ngram_embedding.py.'
+  - The benchmark harness python/sglang/jit_kernel/benchmark/bench_ngram_update_token_table.py
+    and its `register_cuda_ci` suite registration - it is the source of workload shapes,
+    not a variant.
+  - '`ComputeNGramIdsDecodeKernel` / `compute_n_gram_ids_decode`: a pre-existing decode
+    kernel this PR does not modify.'
+architecture: sm70+
+task_format: 1

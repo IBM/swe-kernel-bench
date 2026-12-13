@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/20308
+repo: vllm-project/vllm
+pr_title: '[Kernel] Optimize Prefill Attention in Unified Triton Attention Kernel'
+description: The same Triton attention kernel, but it first computes the longest sequence
+  prefix reachable by any query token in the current query block (context_len + q_block
+  offset, clamped to seq_len) and loops only over `cdiv(max_seq_prefix_len, BLOCK_SIZE)`
+  tiles, skipping fully-masked KV tiles and reducing work for long prompts.
+category: kernel_optimize
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#20308
+variant_key: unified_attention_2d_causal_tile_skip
+focus:
+  target: "`kernel_unified_attention_2d` in vllm/attention/ops/triton_unified_attention.py\
+    \ \u2014 the Triton unified (prefill+decode) attention kernel. The optimization\
+    \ computes `max_seq_prefix_len = context_len + q_block_local_idx * BLOCK_Q + (BLOCK_M\
+    \ - 1) // num_queries_per_kv + 1`, clamps it with `tl.minimum(..., seq_len)`,\
+    \ and derives the KV tile loop bound as `num_blocks = cdiv_fn(max_seq_prefix_len,\
+    \ BLOCK_SIZE)`, so KV tiles that lie entirely beyond the causal mask for the current\
+    \ query block are never loaded or computed."
+  source_baseline: "The pre-PR version of the very same Triton kernel `kernel_unified_attention_2d`\
+    \ in vllm/attention/ops/triton_unified_attention.py, which looped over all KV\
+    \ tiles of the sequence via `num_blocks = cdiv_fn(seq_len, BLOCK_SIZE)` and relied\
+    \ solely on the in-tile causal mask to discard fully-masked tiles. The baseline\
+    \ is this already-fast hand-written Triton kernel (invoked through `unified_attention`),\
+    \ NOT a PyTorch/SDPA reference implementation \u2014 do not build a high-level\
+    \ strawman baseline."
+  exclusions:
+  - "`kernel_unified_attention_3d` in the same file \u2014 the split-KV path is untouched\
+    \ by this PR (it still uses `num_blocks = cdiv_fn(seq_len, BLOCK_SIZE)`) and is\
+    \ not part of the optimization."
+  - "`reduce_segments` \u2014 the 3D-path reduction kernel, unchanged."
+  - "`unified_attention` Python entry point and its 2D-vs-3D dispatch heuristics /\
+    \ BLOCK_Q, BLOCK_M, num_kv_splits selection \u2014 unchanged launcher plumbing,\
+    \ not a separate optimization."
+  - "Helper JIT functions `cdiv_fn`, `apply_softcap`, `find_seq_idx` \u2014 unchanged."
+  - Comment-only and formatting commits (70a6abe, d26316e) in the PR.
+  - "ALiBi / softcap / sliding-window / FP8 kv-scale feature paths inside the kernel\
+    \ \u2014 unchanged configuration options, i.e. workload knobs rather than variants."
+architecture: sm80+
+task_format: 1

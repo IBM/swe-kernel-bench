@@ -1,0 +1,43 @@
+pr_url: https://github.com/sgl-project/sglang/pull/26818
+repo: sgl-project/sglang
+pr_title: Add token-id verification to the KV-canary
+description: A Triton kernel (_scatter_req_token_ids_kernel) that scatters a flat
+  per-request int64 token sequence into a 2-D int32 pool, computing each token's owner
+  request via an outer-product offsets-comparison reduce-sum and bounding writes by
+  max_context_len.
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#26818
+variant_key: scatter_req_token_ids
+focus:
+  target: "`_scatter_req_token_ids_kernel` (and its wrapper `launch_scatter_req_token_ids_kernel`)\
+    \ in python/sglang/jit_kernel/kv_canary/scatter_req_token_ids.py \u2014 a Triton\
+    \ kernel that scatters a flat int64 per-req token-id sequence into a 2-D int32\
+    \ ReqToTokenPool-shaped output, locating each token's owning request by an in-register\
+    \ `[TOKEN_BLOCK, BATCH_BLOCK]` outer-product count of `offsets <= tid`, computing\
+    \ `pos = tid - offsets[r]`, and storing `flat_in[tid].to(int32)` at `pool_out[req_pool_indices[r],\
+    \ pos]` under a `pos < pool_max_context_len` bound mask."
+  source_baseline: "`scatter_req_token_ids_torch_reference` in the same file (python/sglang/jit_kernel/kv_canary/scatter_req_token_ids.py)\
+    \ \u2014 the plain-PyTorch per-request Python loop that slices `flat_in[start:end]`,\
+    \ casts to int32 and assigns `pool_out[rp, :write_len]` one request at a time.\
+    \ This is the in-repo reference the new kernel is checked against in python/sglang/jit_kernel/tests/kv_canary/test_scatter_req_token_ids.py;\
+    \ there is no pre-PR GPU implementation of this scatter, so the baseline is the\
+    \ PyTorch loop, not an existing fast kernel."
+  exclusions:
+  - "The kv-canary plumbing in python/sglang/srt/kv_canary/req_to_expected_token_ids_manager.py\
+    \ (`compute_req_all_ids_info`, `populate_req_to_expected_token_ids`) \u2014 host-side\
+    \ snapshot/cumsum/H2D copies, not the kernel."
+  - "`ForwardBatch.req_all_ids_flat` / `req_all_ids_lens` fields in python/sglang/srt/model_executor/forward_batch_info.py\
+    \ \u2014 data plumbing."
+  - "The `SGLANG_KV_CANARY_ENABLE_VERIFY_TOKEN_ASSERT` env flag in python/sglang/srt/environ.py\
+    \ and the gating in python/sglang/srt/kv_canary/config.py \u2014 configuration\
+    \ only."
+  - "The `verify_expected_tokens` plan/state changes in python/sglang/srt/kv_canary/plan_input.py,\
+    \ state.py and single_forward_manager/manager.py, plus the compile-time `CHECK_VERIFY_EXPECTED_TOKEN`\
+    \ enablement \u2014 a correctness-check capability, no kernel of its own."
+  - 'All tests and harnesses: python/sglang/jit_kernel/tests/kv_canary/test_scatter_req_token_ids.py,
+    test/registered/kv_canary/* , python/sglang/test/kv_canary/* .'
+  - "The benchmark harness python/sglang/jit_kernel/benchmark/kv_canary/bench_scatter_req_token_ids.py\
+    \ \u2014 use it only as a source of realistic (bs, seq_len) shapes."
+architecture: sm70+
+task_format: 1

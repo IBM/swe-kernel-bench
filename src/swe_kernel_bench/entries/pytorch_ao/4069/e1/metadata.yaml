@@ -1,0 +1,48 @@
+pr_url: https://github.com/pytorch/ao/pull/4069
+repo: pytorch/ao
+pr_title: '[moe training] Optimize FP8 MoE backward pass: fused colwise kernel + AMD
+  tuning'
+description: "Two new Triton kernels: (1) triton_fp8_rowwise_2d_scale_and_cast \u2014\
+  \ fused single-launch FP8 rowwise scale computation and cast for 2D inputs; (2)\
+  \ triton_fp8_per_group_colwise_scales_dual \u2014 single-launch dual colwise FP8\
+  \ quantization that processes two jagged tensors sharing the same group offsets,\
+  \ merging row loops."
+source_type: triton
+target_type: triton
+name: pytorch/ao#4069 (fp8_per_group_colwise_scales_dual)
+variant_key: fp8_per_group_colwise_scales_dual
+focus:
+  target: "`_triton_fp8_per_group_colwise_scales_dual_kernel` and its custom-op wrapper\
+    \ `triton_fp8_per_group_colwise_scales_dual` in torchao/prototype/moe_training/kernels/jagged_float8_scales.py\
+    \ \u2014 quantizes two jagged tensors (K, N1) and (K, N2) sharing row count K\
+    \ and group `offsets` colwise to FP8 in one launch, merging the per-group row-iteration\
+    \ loops of both tensors in each of the two passes (amax reduction, then scale+cast),\
+    \ with `process_1`/`process_2` predicates so the grid covers max(cdiv(N1,BS),\
+    \ cdiv(N2,BS))."
+  source_baseline: "The pre-PR path in `_Float8GroupedMM.backward` (torchao/prototype/moe_training/fp8_grouped_mm.py):\
+    \ TWO sequential calls to the pre-existing `triton_fp8_per_group_colwise_scales`\
+    \ (already a hand-written Triton kernel, `_triton_fp8_per_group_colwise_scales_kernel`\
+    \ in the same file), one on `padded_grad_output` and one on `padded_A`. This is\
+    \ the baseline used in benchmarks/prototype/moe_training/fp8_rowwise/bench_triton_fp8_per_group_colwise_scales_dual.py\
+    \ (`run_two_calls` vs `run_dual`). NOTE: the baseline is an existing fast Triton\
+    \ kernel invoked twice \u2014 do NOT build a PyTorch/eager strawman here; the\
+    \ win is launch and per-row-visit reduction, not vectorization of naive ops."
+  exclusions:
+  - "`triton_fp8_rowwise_2d_scale_and_cast` / `_triton_fp8_rowwise_2d_fused_scale_and_cast_kernel`\
+    \ in kernels/float8_rowwise.py \u2014 a separate variant."
+  - "The AMD `kernel_configs_2D` retune (BLOCK_SIZE 128->32, num_warps 8->4, and the\
+    \ `kernel_configs_2D_dual` alias) \u2014 an autotune-config micro-variation; benchmark\
+    \ the dual kernel and the two-call baseline under the same config rather than\
+    \ treating the retune as the optimization."
+  - "The single-vs-multi autotune-config change motivated by hipDeviceSynchronize\
+    \ overhead \u2014 a launch/tuning-overhead workaround, not a kernel algorithm\
+    \ change."
+  - '`pad_token_groups_for_grouped_mm` config field in config.py, the forward assert
+    in fp8_grouped_mm.py, and the utils.py plumbing.'
+  - The unmodified `triton_fp8_per_group_rowwise_scales` kernel.
+  - The `register_fake` meta implementations and non-Triton `NotImplementedError`
+    fallback stubs.
+  - 'Test and benchmark files: test/prototype/moe_training/test_kernels.py, test_distributed.py
+    ROCm skip, bench_colwise_block_configs.py.'
+architecture: sm90+
+task_format: 1

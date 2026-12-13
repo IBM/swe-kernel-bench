@@ -1,0 +1,66 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/804
+repo: flashinfer-ai/flashinfer
+pr_title: 'perf: memory efficient deepseek mla fused page-attention kernel'
+description: A memory-efficient fused page-attention kernel for Deepseek MLA (treating
+  MLA after matrix absorption as MQA with head_dim_qk=576, head_dim_vo=512), supporting
+  decode, prefill, and chunked prefill with paged KV cache.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#804
+variant_key: batch_mla_page_attention_fa2
+focus:
+  target: '`BatchMLAPageAttentionKernel` in include/flashinfer/attention/mla_fa2.cuh
+    (new file), launched by `mla::BatchMLAPageAttention` in the same header. This
+    is the memory-efficient fused DeepSeek MLA paged-attention kernel: after matrix
+    absorption MLA becomes an MQA with head_dim_qk=576 (ckv=512 + kpe=64) and head_dim_vo=512.
+    One CTA runs 256 threads as two 4-warp warp groups (blockDim=(32,4,2)); each warp
+    group computes half of CTA_TILE_KV for QK (`compute_mla_qk` -> `compute_qk_`),
+    broadcasts its local logits through shared memory by reusing the `kpe` buffer
+    as `p` (`store_p_smem`, the `aux_smem` union in `SharedStorageQKVO`), then each
+    warp group computes half of the 512-wide head dimension for PV (`compute_mla_pv`).
+    Includes the head-group fusion packing of q_len*num_heads into CTA_TILE_Q=64,
+    2-stage async KV pipelining (`load_kv`), cross-warp-group softmax state exchange
+    via `m_wg`/`d_wg` (`update_mdo_states_`, `normalize_d_`, `finalize_m_`), and `write_o`.
+    Reached through `flashinfer.mla.BatchMLAPageAttentionWrapper.plan/run` (flashinfer/mla.py)
+    into csrc/batch_mla_run.cu (`BatchMLAPageAttentionRun`).'
+  source_baseline: 'The BEFORE is an existing hand-written CUDA kernel, NOT a PyTorch
+    strawman: the pre-PR MLA paged-decode path added by PR #551, i.e. `BatchDecodeWithPagedKVCacheKernelMLA`
+    / `BatchDecodeWithPagedKVCacheDispatchedMLA` in include/flashinfer/attention/decode.cuh,
+    exposed in Python as `flashinfer.decode.BatchDecodeMlaWithPagedKVCacheWrapper`.
+    That baseline splits the 512-wide head_dim across `gridDim.y`, so multiple blocks
+    redundantly recompute Q*K and cannot share KV through shared memory (they fall
+    back to L2). Benchmark the same MLA attention shapes (head_dim_ckv=512, head_dim_kpe=64,
+    paged KV) through the old wrapper vs the new one. The functional reference for
+    correctness is `attention_ref` in tests/test_deepseek_mla.py (einsum + softmax
+    over concatenated [q_nope, q_pe] against [ckv, kpe], comparing both output and
+    LSE); the benchmark harness and shapes are benchmarks/bench_deepseek_mla.py (`bench_deepseek_mla_decode`,
+    batch_size=768, seq_len in {1024, 2048}, num_heads in {16, 32, 64}, page_size=1).'
+  exclusions:
+  - "`MLAPlan` and `MLAPlanInfo` in include/flashinfer/attention/scheduler.cuh \u2014\
+    \ host-side load-balancing/work-partitioning plan and workspace allocation for\
+    \ this one kernel; it is the launcher/config, not a separately benchmarkable kernel.\
+    \ Its cluster_size heuristic (2 when avg_packed_qo_len > 64) is a config choice,\
+    \ not a second variant."
+  - "The pure rename `UPCAST_HEAD_DIM_{Q,K,V,O}` -> `UPCAST_STRIDE_{Q,K,V,O}` throughout\
+    \ include/flashinfer/attention/prefill.cuh, plus the `unpacked_qo_len` -> `packed_qo_len`\
+    \ local rename in `SinglePrefillWithKVCacheDispatched` \u2014 no-op refactors\
+    \ that change no generated code."
+  - "`constexpr static bool use_softmax = true;` added to `AttentionVariantBase` in\
+    \ include/flashinfer/attention/variant_helper.cuh, and the `MinHeap` tweak in\
+    \ include/flashinfer/attention/heap.h \u2014 plumbing needed to compile the new\
+    \ kernel."
+  - 'JIT/binding plumbing: `gen_batch_mla_module`/`get_batch_mla_uri` in flashinfer/jit/attention.py,
+    csrc/batch_mla_config.jinja, csrc/batch_mla_plan.cu, csrc/batch_mla_pybind.cu,
+    csrc/batch_mla_run.cu, the `MLAParams` struct in include/flashinfer/attention/mla_params.cuh,
+    and the exports in flashinfer/__init__.py and flashinfer/jit/__init__.py.'
+  - "Tests and benchmark scripts as deliverables: tests/test_deepseek_mla.py (new),\
+    \ the deletion of tests/test_deepseek_prefill.py, and benchmarks/bench_deepseek_mla.py\
+    \ \u2014 use them as the correctness reference and shape source, but they are\
+    \ not optimizations."
+  - "The cluster-of-2 multicasting for num_local_heads=128 that the PR description\
+    \ explicitly defers to a later PR \u2014 not implemented here."
+  - "Tile-size and dtype choices (CTA_TILE_Q=64, CTA_TILE_KV=64 on H100 / 32 on A100,\
+    \ NUM_STAGES=2, fp16 vs bf16) \u2014 these are workloads/configs of the same kernel,\
+    \ not separate variants."
+architecture: sm90+
+task_format: 1

@@ -1,0 +1,42 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/3285
+repo: flashinfer-ai/flashinfer
+pr_title: Add mHC post mapping and pre big-fuse kernels
+description: 'Fused CUDA kernels: (1) mhc_post computes out[..., new_hc, h] = x[...,
+  h] * post_mix[..., new_hc] + sum over old residuals weighted by comb_mix; (2) mhc_pre_big_fuse
+  fuses RMSNorm, Sinkhorn normalization, and residual mixing into a single kernel
+  using vectorized bf16x8 loads/stores.'
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#3285 (mhc_pre_big_fuse)
+variant_key: mhc_pre_big_fuse
+focus:
+  target: The mHC pre-map big-fuse kernel `mhc_pre_big_fuse_kernel<NUM_SPLITS, BLOCK_SIZE,
+    COMPUTE_SQRSUM>` in csrc/mhc/mhc_pre_big_fuse.cu, with its device helpers `write_token_metadata`
+    (RMS-normalized mix logits + in-register Sinkhorn normalization over the 4x4 comb
+    matrix, using `__shfl_xor_sync`) and `write_layer_input` (bf16 vec8 contraction
+    of residual with pre_mix). Fuses split reduction of `dot_mix`/`sqrsum`, RMS scaling,
+    sigmoid/Sinkhorn mix computation and layer-input production into one kernel per
+    token. Python entry points `flashinfer.mhc_pre_big_fuse` and `flashinfer.mhc_pre_big_fuse_with_prenorm`
+    in flashinfer/mhc.py.
+  source_baseline: 'The PyTorch references `_mhc_pre_big_fuse_ref` and `_mhc_pre_big_fuse_with_prenorm_ref`
+    (plus `_sinkhorn_normalize_ref`) in tests/mhc/test_mhc_pre_big_fuse.py: split-sum
+    of dot_mix/sqrsum, `torch.rsqrt` RMS scaling, sigmoid, an iterative row/column
+    Sinkhorn normalization loop, and an einsum/matmul for layer_input. The op is new
+    in this PR, so no pre-PR CUDA kernel exists; these references are the baseline.'
+  exclusions:
+  - "The mHC post-mapping kernels in csrc/mhc/mhc_post.cu and the `flashinfer.mhc_post`\
+    \ API \u2014 a separate variant."
+  - "The `with_prenorm` entry point: it is the same kernel instantiated with the template\
+    \ flag `COMPUTE_SQRSUM=true` (via `dispatch_pre_big_fuse<1, true>`), which only\
+    \ adds the `residual_square_sum_vec8` + `block_sum` prologue \u2014 a mode of\
+    \ one kernel, not a distinct optimization."
+  - "`num_splits` in {1,2,4,8,16} and the BLOCK_SIZE 128/256/512 choices in `dispatch_pre_big_fuse`\
+    \ / `select_pre_big_fuse_block_size` \u2014 template micro-variations, i.e. workloads."
+  - 'JIT/AOT plumbing: `gen_mhc_module` in flashinfer/jit/mhc.py, flashinfer/__init__.py,
+    flashinfer/aot.py.'
+  - Tracing templates `mhc_pre_big_fuse_trace` / `mhc_pre_big_fuse_with_prenorm_trace`
+    in flashinfer/trace/templates/mhc.py.
+  - Shape checks `check_common_shapes` / `_check_mhc_pre_common_inputs`, tests tests/mhc/test_mhc_pre_big_fuse.py
+    and benchmarks/bench_mhc_pre_big_fuse.py.
+architecture: sm80+
+task_format: 1

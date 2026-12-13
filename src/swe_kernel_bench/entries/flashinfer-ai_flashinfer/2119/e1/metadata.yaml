@@ -1,0 +1,42 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/2119
+repo: flashinfer-ai/flashinfer
+pr_title: 'perf: bunch of features and optimizations for top-k (sampling + sparse
+  attention)'
+description: New radix-based multi-CTA top-k kernel (RadixTopKMultiCTA, RadixTopKRenormProbMultiCTA,
+  RadixTopKMaskLogitsMultiCTA) that splits the vocabulary into chunks across CTAs,
+  fits chunks in shared memory, uses global memory row-state buffers for cross-CTA
+  synchronization, and supports FP32/FP16/BF16.
+source_type: cuda
+target_type: cuda
+name: flashinfer-ai/flashinfer#2119 (radix_topk_renorm_probs)
+variant_key: radix_topk_renorm_probs
+focus:
+  target: "`RadixTopKRenormProbKernel_MultiCTA` and its launcher `RadixTopKRenormProbMultiCTA`\
+    \ in include/flashinfer/sampling.cuh \u2014 keeps the top-k probabilities and\
+    \ renormalizes them to sum to 1, reached from `top_k_renorm_probs` in csrc/renorm.cu\
+    \ and `flashinfer.sampling.top_k_renorm_probs`. Same 8-bit radix multi-CTA select,\
+    \ plus a `sum_topk` accumulation in `RadixRowState` for the renormalizer."
+  source_baseline: The pre-PR `TopKRenormProbKernel` / `TopKRenormProb<float>` in
+    include/flashinfer/sampling.cuh, which this PR deletes. This baseline is already
+    an optimized hand-written CUDA kernel (one CTA per row, iterative pivot narrowing
+    with repeated vocabulary re-scans and BlockReduce), NOT a PyTorch reference. `flashinfer.sampling.top_k_renorm_probs`
+    is the unchanged public entry point; the pre-PR path forced fp32.
+  exclusions:
+  - "`RadixTopKMaskLogitsKernel_MultiCTA` / `RadixTopKMaskLogitsMultiCTA` \u2014 a\
+    \ separate variant."
+  - "`RadixTopKKernel_MultiCTA` / `RadixTopKMultiCTA` and `flashinfer.top_k` \u2014\
+    \ a separate variant."
+  - '`TopPRenormProb` / `TopPRenormProbKernel`: only relocated in sampling.cuh, logic
+    unchanged.'
+  - "Shared radix helpers `RadixTopKTraits`, `RadixSuffixSum`, `RadixFindThresholdBucket`,\
+    \ `RadixSelectOneRound`, `RadixRowState` \u2014 infrastructure, not a variant."
+  - The `row_states_buffer` plumbing in flashinfer/utils.py, flashinfer/sampling.py
+    and csrc/renorm.cu.
+  - 'JIT/AOT/binding plumbing: flashinfer/jit/topk.py, flashinfer/jit/core.py, flashinfer/aot.py,
+    flashinfer/__init__.py, csrc/flashinfer_topk_binding.cu, csrc/flashinfer_sampling_binding.cu,
+    csrc/tvm_ffi_utils.h, include/flashinfer/utils.cuh.'
+  - "fp16/bf16 dtype support \u2014 a workload dimension, not an optimization."
+  - Tests in tests/utils/test_sampling.py and tests/utils/test_topk.py, and flashinfer/logits_processor/operators.py
+    plumbing.
+architecture: sm70+
+task_format: 1

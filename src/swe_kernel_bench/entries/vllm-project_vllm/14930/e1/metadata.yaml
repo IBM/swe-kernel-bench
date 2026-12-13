@@ -1,0 +1,40 @@
+pr_url: https://github.com/vllm-project/vllm/pull/14930
+repo: vllm-project/vllm
+pr_title: '[V1][Spec Decode] Optimize Rejection Sampler with Triton Kernels'
+description: Triton kernels for rejection sampling over flattened [num_tokens, vocab_size]
+  logits with draft/target probs and bonus tokens, producing sampled token IDs with
+  placeholder padding.
+source_type: pytorch
+target_type: triton
+name: vllm-project/vllm#14930 (rejection_greedy_sample)
+variant_key: rejection_greedy_sample
+focus:
+  target: '`rejection_greedy_sample_kernel` (Triton) in vllm/v1/sample/rejection_sampler.py,
+    launched with grid `(batch_size,)` and `num_warps=1` from `rejection_sample`.
+    One program per request compares each draft token id against the precomputed `target_argmax`
+    over the flat [num_tokens] layout via `cu_num_draft_tokens`, writes accepted argmax
+    ids into `output_token_ids[req, pos]`, stops writing at the first mismatch, and
+    appends the bonus token when nothing was rejected.'
+  source_baseline: "The pre-PR PyTorch `all_greedy` branch of `RejectionSampler.forward_native`\
+    \ in vllm/v1/sample/rejection_sampler.py at base commit 5eeabc2a4400fde9b030f2f72746a2b03db059bd:\
+    \ `target_probs.argmax(dim=-1)`, `(target_token_ids[:, :-1] == draft_token_ids).cumprod(dim=1)`\
+    \ accept mask, `torch.cat` of a zeros column, `zeros_mask.float().argmax(dim=1)`\
+    \ first-zero index, and the boolean `output_token_ids[~generate_mask] = INVALID_TOKEN_ID`\
+    \ masking \u2014 all on padded [batch_size, max_spec_len(+1)] tensors built by\
+    \ `pad_sequence` / `_convert_2d_probs`. A high-level PyTorch composition, not\
+    \ an existing hand-written kernel."
+  exclusions:
+  - "`rejection_random_sample_kernel` \u2014 the random accept/reject path, a separate\
+    \ variant."
+  - "`sample_recovered_tokens_kernel` \u2014 a separate variant; the greedy path has\
+    \ no recovered tokens."
+  - "`expand_kernel` and `compute_probs` temperature expansion \u2014 a separate variant;\
+    \ greedy skips compute_probs entirely."
+  - "The `target_probs.argmax(dim=-1)` call in `rejection_sample` \u2014 a plain torch\
+    \ reduction outside the kernel, present on both sides."
+  - "`SpecDecodeMetadata` in vllm/v1/spec_decode/metadata.py \u2014 plumbing."
+  - "vllm/v1/worker/gpu_model_runner.py, vllm/v1/outputs.py, vllm/envs.py and vllm/v1/spec_decode/utils.py\
+    \ changes \u2014 plumbing and dead-code removal."
+  - "tests/v1/sample/test_rejection_sampler.py \u2014 tests."
+architecture: sm70+
+task_format: 1

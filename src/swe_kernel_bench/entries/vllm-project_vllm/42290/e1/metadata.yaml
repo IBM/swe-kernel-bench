@@ -1,0 +1,41 @@
+pr_url: https://github.com/vllm-project/vllm/pull/42290
+repo: vllm-project/vllm
+pr_title: '[LoRA] Add one shot triton kernel For MoE LoRA'
+description: A single fused Triton kernel that performs both the LoRA shrink (x @
+  A^T) and expand (intermediate @ B^T) for fused MoE LoRA in one launch, with handling
+  for small rank padding and NPID>1 outer-block tiling.
+source_type: triton
+target_type: triton
+name: vllm-project/vllm#42290 (fused_moe_lora_small_batch)
+variant_key: fused_moe_lora_small_batch
+focus:
+  target: "`_fused_moe_lora_small_batch_kernel`, its launcher `_run_fused_moe_lora_small_batch`,\
+    \ and the chunk-sizing helper `_pick_small_batch_chunk` in vllm/lora/ops/triton_ops/fused_moe_lora_op.py\
+    \ \u2014 a persistent decode-oriented MoE-LoRA kernel. Each program owns one (token-expert\
+    \ pair x slice x n_chunk) work item, computes the shrink as a `tl.sum`-reduction\
+    \ GEMV (no `tl.dot`) into a BLOCK_R rank vector, then reuses that rank vector\
+    \ across `n_tiles_per_program` consecutive output-N tiles; a stride loop drains\
+    \ leftover work items so the grid stays near 2*SM_count, and chunk-size args are\
+    \ runtime (not constexpr) to avoid Triton recompiles / CUDA-graph variant explosion."
+  source_baseline: 'Same pre-PR legacy two-kernel Triton path as the sibling variant:
+    `_fused_moe_lora_shrink` + `_fused_moe_lora_expand` over `_fused_moe_lora_kernel`
+    with an HBM rank intermediate (the `_run_two_kernel` provider in the PR benchmark).
+    An existing hand-written autotuned Triton baseline, not a PyTorch reference. Secondarily
+    this kernel is selectable against `_fused_moe_lora_one_shot_kernel`, since the
+    dispatch in `_fused_moe_lora` routes to it only when `sorted_token_ids is None
+    and max_lora_rank <= 64 and M_pairs * max_lora_rank <= 1024`; benchmark it in
+    that small-batch/decode regime.'
+  exclusions:
+  - "`_fused_moe_lora_one_shot_kernel` / `_run_fused_moe_lora_one_shot` \u2014 the\
+    \ separate tiled `tl.dot` GEMM variant for the general/prefill regime."
+  - "The dual-stream overlap plumbing in vllm/model_executor/layers/fused_moe/experts/triton_moe.py\
+    \ (`maybe_execute_in_parallel`, `lora_delta_w13`) \u2014 host-side scheduling,\
+    \ not this kernel."
+  - '`add_inputs` argument plumbing through punica wrappers, lora_context.py, lora_experts_mixin.py,
+    moe_runner.py and vllm/lora/layers/*.'
+  - The vllm/envs.py comment edit and the base_linear.py refactor.
+  - "tests/lora/test_fused_moe_lora_kernel.py and the benchmark script \u2014 tests/harness."
+  - "The `n_tiles_per_program` chunk-size heuristic values themselves \u2014 a workload\
+    \ dimension of this kernel, not a distinct variant."
+architecture: sm80+
+task_format: 1

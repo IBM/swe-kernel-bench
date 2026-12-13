@@ -1,0 +1,51 @@
+pr_url: https://github.com/flashinfer-ai/flashinfer/pull/3249
+repo: flashinfer-ai/flashinfer
+pr_title: Add BGMV MoE CUDA kernels for multi-LoRA
+description: 'Two fused CUDA kernels (bgmv_moe_shrink and bgmv_moe_expand) that apply
+  multiple LoRA adapters through MoE expert routing in a single pass: shrink projects
+  input through LoRA-A matrices (compute-bound, async pipelined), and expand projects
+  through LoRA-B matrices and accumulates weighted outputs.'
+source_type: pytorch
+target_type: cuda
+name: flashinfer-ai/flashinfer#3249 (moe_bgmv_expand)
+variant_key: moe_bgmv_expand
+focus:
+  target: '`moe_bgmv_expand_sliced_kernel` in csrc/bgmv_moe/moe_bgmv_impl.cuh (host
+    launcher `moe_bgmv_expand_sliced` in the same file; dtype/dim dispatch in `launch_moe_expand_sliced_kernel`
+    / `bgmv_moe_expand` in csrc/bgmv_moe/moe_bgmv_ops.cu, exposed as `flashinfer.fused_moe.bgmv_moe.bgmv_moe_expand`).
+    The memory-bound LoRA-B projection: for each (token, expert) pair it computes
+    y[token, col_offset : col_offset + feat_out] += topk_weight * (shrink_out[slice,
+    pair, 0:rank] @ lora_b[lora_id, expert].T) into an fp32 buffer, fusing the MoE
+    routing-weight scale and the cross-expert accumulation. One block per (pair, feat
+    tile, slice) with a (tx, ty, tz) thread block, vectorized `vec_t` loads over the
+    rank dimension, `cg::thread_block_tile<tx>` shfl_down reduction, and a single
+    `atomicAdd` per output column to combine top_k experts and slices.'
+  source_baseline: "No pre-PR implementation exists in flashinfer; this is a brand-new\
+    \ kernel. The BEFORE is the PyTorch reference `reference_moe_bgmv_expand` in tests/moe/test_bgmv_moe.py,\
+    \ which loops over pairs and does `y[token, col_offset:...] += topk_w * (x_s @\
+    \ w_b.t())` after gathering `lora_b_weights[s][lora_id, expert_id]`. A stronger,\
+    \ optional baseline used in benchmarks/bench_bgmv_moe.py is the second `flashinfer.grouped_mm.grouped_mm_bf16`\
+    \ call (shrink_out @ lora_b over sorted groups) plus the separate scatter/scale\
+    \ of `topk_weights` \u2014 an already-fast library kernel, not a strawman."
+  exclusions:
+  - "`moe_bgmv_shrink_sliced_kernel` and its launcher `moe_bgmv_shrink_sliced` / `bgmv_moe_shrink`,\
+    \ including its cp.async pipeline, RANK_TILE tiling and multi-pair blocking \u2014\
+    \ the sibling shrink variant."
+  - "The high-level `bgmv_moe` wrapper in flashinfer/fused_moe/bgmv_moe.py that chains\
+    \ shrink then expand \u2014 plumbing over both kernels."
+  - "`fill_w_ptr` pointer-table construction and `slice_start_loc` setup in flashinfer/fused_moe/bgmv_moe.py\
+    \ \u2014 host-side setup, not the kernel."
+  - 'JIT/AOT plumbing: flashinfer/jit/bgmv_moe.py, `gen_bgmv_moe_module` in flashinfer/aot.py,
+    TVM-FFI bindings in csrc/bgmv_moe/moe_bgmv_binding.cu, exports in flashinfer/fused_moe/__init__.py.'
+  - "Dtype/dimension template instantiation files (moe_bgmv_bf16_bf16_bf16.cu, moe_bgmv_bf16_fp32_bf16.cu,\
+    \ moe_bgmv_fp16_fp16_fp16.cu, moe_bgmv_fp16_fp32_fp16.cu) and the FOR_MOE_ALL_WIDE_NARROW\
+    \ macro lists in moe_bgmv_config.h \u2014 dtype/shape coverage, i.e. workloads\
+    \ not variants."
+  - "Tuning constants in csrc/bgmv_moe/kernel_config.h (`MoeExpandKernelConfig` tz/vec_size)\
+    \ and the 32/16/8-thread `ty` selection in `moe_bgmv_expand_sliced` \u2014 micro-variations\
+    \ of this same kernel."
+  - "Tests in tests/moe/test_bgmv_moe.py, benchmarks/bench_bgmv_moe.py, benchmarks/routines/moe.py\
+    \ (`testBgmvMoe`), benchmarks/routines/flashinfer_benchmark_utils.py, scripts/task_jit_run_tests_part5.sh\
+    \ \u2014 test/bench/CI harness."
+architecture: sm80+
+task_format: 1

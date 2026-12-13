@@ -1,0 +1,59 @@
+pr_url: https://github.com/NVIDIA/TensorRT-LLM/pull/9924
+repo: NVIDIA/TensorRT-LLM
+pr_title: '[TRTLLM-9493][feat] Add helixPostProcessNative kernel for cp_dim=2'
+description: 'A fused CUDA kernel that performs helix attention post-processing for
+  cp_dim=2 layout: warp 0 computes softmax correction values across cp_size using
+  warp-level reduction, while other warps pre-load gathered_o values via vectorized
+  16-byte loads, then accumulate corrected weighted sums and write output in [num_tokens,
+  num_heads * kv_lora_rank] layout.'
+source_type: pytorch
+target_type: cuda
+name: NVIDIA/TensorRT-LLM#9924
+variant_key: helix_postprocess_native
+focus:
+  target: "`helix_postprocess_kernel_native<T>` and its launcher `helixPostProcessNative<T>`\
+    \ in cpp/tensorrt_llm/kernels/helixKernels.cu \u2014 a fused helix (context-parallel\
+    \ attention) post-processing kernel for the cp_dim=2 layout: gathered_o [num_tokens,\
+    \ num_heads, cp_size, kv_lora_rank] (half/bf16) and gathered_stats [num_tokens,\
+    \ num_heads, cp_size, 2] (fp32) are combined via a warp-level log-sum-exp correction\
+    \ (`warpReduceCorrectedSum`, warp 0 -> smem_correction) plus a 16-byte-vectorized,\
+    \ NUM_PRE_LOAD-deep software-pipelined weighted accumulation over cp_size by the\
+    \ remaining warps, producing output [num_tokens, num_heads * kv_lora_rank]. Exposed\
+    \ as `torch.ops.trtllm.helix_post_process_native(gathered_o, gathered_stats, scale,\
+    \ cp_dim=2)` via `helix_post_process_native` / `helix_post_process_native_impl`\
+    \ in cpp/tensorrt_llm/thop/helixPostProcessOp.cpp."
+  source_baseline: "The PyTorch reference `baseline(gathered_o, gathered_stats, kv_lora_rank,\
+    \ scale, native=True)` added in tests/unittest/_torch/thop/parallel/test_helix_postprocess.py,\
+    \ which the new op is checked against: max over the cp dim (dim=-1 of gathered_stats[...,0]),\
+    \ exp of corrected max, sum-normalized correction weights, fp32 upcast of gathered_o,\
+    \ multiply by correction, sum over dim=2, reshape to [num_tokens, num_heads *\
+    \ kv_lora_rank], cast back to input dtype and multiply by scale. Note there was\
+    \ NO pre-PR kernel for this cp_dim=2 layout \u2014 the existing `helix_postprocess_kernel`\
+    \ / `helixPostProcess` handles only the cp-major layout (gathered_o [cp_size,\
+    \ num_tokens, num_heads * kv_lora_rank], stats strided by num_tokens*num_heads)\
+    \ and cannot consume the cp_dim=2 tensors without an explicit permute/copy. A\
+    \ permute-then-`helix_post_process` composition or the PyTorch reference is therefore\
+    \ the legitimate BEFORE; do not benchmark against `helix_postprocess_kernel` as\
+    \ if it accepted the same inputs."
+  exclusions:
+  - "The pre-existing `helix_postprocess_kernel` / `helixPostProcess` (cp_dim=0 path)\
+    \ in helixKernels.cu \u2014 unchanged by this PR except for being wrapped in an\
+    \ anonymous namespace; not the optimization."
+  - "The wrapping of existing kernels/constants in an `namespace { ... }` anonymous\
+    \ namespace in helixKernels.cu \u2014 pure code hygiene."
+  - "The `helixPostProcessNative` declaration added to cpp/tensorrt_llm/kernels/helixKernels.h\
+    \ \u2014 plumbing."
+  - 'Torch op registration/validation glue: `TORCH_LIBRARY_FRAGMENT`/`TORCH_LIBRARY_IMPL`
+    entries, dtype dispatch, TORCH_CHECK/TLLM_CHECK shape, contiguity, dtype, 16-byte
+    alignment and MAX_KV_LORA_BYTES/MAX_CP guards in helixPostProcessOp.cpp.'
+  - "The `register_fake(\"trtllm::helix_post_process_native\")` meta kernel in tensorrt_llm/_torch/custom_ops/cpp_custom_ops.py\
+    \ \u2014 shape plumbing only."
+  - All of tests/unittest/_torch/thop/parallel/test_helix_postprocess.py (added native/edge-case/invalid-input/alignment
+    parameterizations) except the `baseline(..., native=True)` reference used as the
+    correctness oracle.
+  - "PDL / programmatic-dependent-launch details (`cudaLaunchAttributeProgrammaticStreamSerialization`,\
+    \ `cudaGridDependencySynchronize`, `cudaTriggerProgrammaticLaunchCompletion`)\
+    \ and the fp16-vs-bf16 template instantiations \u2014 launch config and dtype\
+    \ micro-variations of the same kernel, not separate variants."
+architecture: sm80+
+task_format: 1

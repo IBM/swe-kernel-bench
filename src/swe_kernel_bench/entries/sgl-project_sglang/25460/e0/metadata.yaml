@@ -1,0 +1,54 @@
+pr_url: https://github.com/sgl-project/sglang/pull/25460
+repo: sgl-project/sglang
+pr_title: '[perf] prepare_prefill_qkv hook + fp8 quantize jit kernel'
+description: A Triton JIT kernel that casts a BF16/FP16 tensor to FP8 (e4m3fn or e5m2)
+  with an optional per-tensor inverse scale, supporting flattened 2D launches with
+  tunable BLOCK_M and optional Programmatic Dependent Launch.
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#25460
+variant_key: fp8_quantize
+focus:
+  target: "`fp8_quantize` and its Triton kernel `_fp8_quantize_kernel` in python/sglang/jit_kernel/fp8_quantize.py\
+    \ (new file) \u2014 a strided-aware BF16/FP16 -> FP8 e4m3/e5m2 elementwise quantize\
+    \ that computes `out = (x.to(fp32) * scale_inv).to(fp8)`. It reads rows through\
+    \ the caller's `stride(-2)` (via the `_flatten_to_2d` helper) so it consumes non-contiguous\
+    \ last-dim slice views such as `kv[..., qk_nope_head_dim:]` without a materializing\
+    \ `.contiguous()` copy, writes into a caller-supplied `out` buffer, picks BLOCK_M\
+    \ from M (4 / 16 / 32 at the 2048 / 16384 thresholds), and optionally uses Programmatic\
+    \ Dependent Launch (`tl.extra.cuda.gdc_wait` / `gdc_launch_dependents` under the\
+    \ `ENABLE_PDL` constexpr, plus `launch_pdl=True`)."
+  source_baseline: 'The pre-PR PyTorch elementwise casts this replaces, in `_quantize_fp8_qkv`
+    in python/sglang/srt/layers/attention/trtllm_mla_backend.py (whose call from `TokenspeedMLABackend._run_prefill_kernel`
+    this PR deletes): plain `v.to(torch.float8_e4m3fn)` / `k.to(torch.float8_e4m3fn)`
+    on strided slice views, which forces an implicit contiguous copy plus a separate
+    cast kernel. The equivalent baseline for the new `kv_a` quantize is the plain
+    `.to(torch.float8_e4m3fn)` cast on the latent before the KV-cache write. Baseline
+    is therefore an eager PyTorch cast (optionally `scaled_fp8_quant` when a per-tensor
+    scale != 1.0), NOT an already-fast hand-written kernel.'
+  exclusions:
+  - "`TokenspeedMLABackend._fused_rope_fp8_quantize` in tokenspeed_mla_backend.py\
+    \ \u2014 a thin wrapper that only allocates the packed q_fp8/k_fp8 buffers, `expand`s\
+    \ the shared `k_pe` across heads, and forwards to the EXTERNAL, pre-existing `flashinfer.rope.mla_rope_quantize_fp8`;\
+    \ no kernel is authored here, so there is nothing to benchmark."
+  - "`TokenspeedMLABackend.prepare_prefill_qkv` in tokenspeed_mla_backend.py \u2014\
+    \ backend orchestration/extension point (kv_b_proj GEMM, nope/v split, `set_mla_kv_buffer`\
+    \ FP8 cache write) that calls the target; plumbing, not a kernel."
+  - "`TokenspeedMLABackend.pack_prefix_chunk_kv` in tokenspeed_mla_backend.py \u2014\
+    \ a one-line delegation to `mla_kv_pack_quantize_fp8`, a kernel that ALREADY EXISTS\
+    \ in python/sglang/jit_kernel/mla_kv_pack_quantize_fp8.py at the base commit and\
+    \ is unchanged by this PR; the `pack_prefix_chunk_kv` call site in forward_mha.py\
+    \ also already existed. Do not extract or re-benchmark it."
+  - "The `backend.prepare_prefill_qkv(...)` hasattr dispatch added to `forward_normal_prepare`\
+    \ in python/sglang/srt/models/deepseek_common/attention_forward_methods/forward_mha.py\
+    \ \u2014 model-side call-site plumbing."
+  - "The removal of the `_quantize_fp8_qkv` call and its `k_scale == 1.0 and v_scale\
+    \ == 1.0` assertion from `TokenspeedMLABackend._run_prefill_kernel` \u2014 a code-move/refactor\
+    \ consequence of the hook, not an optimization on its own."
+  - "The two `torch.zeros` -> `torch.empty` output-allocation changes in `TRTLLMMLABackend.forward_extend`\
+    \ in trtllm_mla_backend.py \u2014 a micro-variation (skipped zero-fill) on an\
+    \ unrelated allocation."
+  - "The `tokenspeed_mla.tokenspeed_mla_prefill` FMHA kernel itself \u2014 an external\
+    \ prebuilt CuTe DSL kernel, unchanged by this PR."
+architecture: sm90+
+task_format: 1

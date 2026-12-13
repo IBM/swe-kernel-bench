@@ -1,0 +1,48 @@
+pr_url: https://github.com/sgl-project/sglang/pull/24728
+repo: sgl-project/sglang
+pr_title: amd/deepseek_v4 integration 15/N fuse hash topk 0508
+description: 'Triton kernel that fuses hash topk computation: loads router logits
+  per token, applies sqrt(softplus) scoring on routed experts, normalizes weights,
+  and appends fused shared experts with constant weight'
+source_type: pytorch
+target_type: triton
+name: sgl-project/sglang#24728
+variant_key: hash_topk_triton
+focus:
+  target: "`_hash_topk_triton_kernel` and its wrapper `hash_topk_triton` in the new\
+    \ file `python/sglang/jit_kernel/hash_topk.py` \u2014 a single fused Triton kernel\
+    \ that, for each token, gathers its `topk_routed` expert ids from `tid2eid[input_ids]`,\
+    \ gathers the matching `router_logits`, applies the `sqrtsoftplus` score (`sqrt(max(x,0)+log1p(exp(-|x|)))`),\
+    \ normalizes the routed weights by their per-token sum, and appends the fused\
+    \ shared-expert slots (id `num_routed_experts + i`, weight `1/routed_scaling_factor`),\
+    \ writing `topk_weights` (fp32) and `topk_ids` (int32) in one launch of one program\
+    \ per token with `BLOCK_K = next_power_of_2(topk_fused)` and `num_warps=1`."
+  source_baseline: "The pre-PR unfused PyTorch path `DeepseekV4TopK._forward_torch`\
+    \ in `python/sglang/srt/layers/moe/deepseek_v4_topk.py` (the `else` branch of\
+    \ `forward`, used when `SGLANG_OPT_USE_FUSED_HASH_TOPK` is off): `torch.nn.functional.softplus(router_logits).sqrt()`\
+    \ over the full `[num_tokens, num_routed_experts]` logits, then `self.tid2eid[input_ids]`\
+    \ indexing, `scores.gather(1, topk_ids)`, a `sum(dim=-1, keepdim=True)` division,\
+    \ and separate writes for the shared-expert column \u2014 a multi-kernel sequence\
+    \ of materialized intermediates. That is the correct BEFORE, since on ROCm/HIP\
+    \ the CUDA fused kernel is unavailable: `python/sglang/jit_kernel/csrc/deepseek_v4/hash_topk.cuh`\
+    \ (`moe_hash_topk_fused`) uses CUDA-only primitives (`__grid_constant__`, PDL,\
+    \ `device::warp::reduce_sum`) and does not build there, which is why this PR adds\
+    \ the Triton path. The `.cuh` kernel is the numerical/structural reference for\
+    \ what the Triton kernel must compute, but it is NOT a runnable baseline on the\
+    \ HIP target this PR addresses."
+  exclusions:
+  - "The `is_hip_runtime()` dispatch branch added to `hash_topk` in `python/sglang/jit_kernel/deepseek_v4.py`\
+    \ \u2014 routing plumbing, not a distinct optimization."
+  - "The existing CUDA kernel `moe_hash_topk_fused` / `HashTopKKernel` in `python/sglang/jit_kernel/csrc/deepseek_v4/hash_topk.cuh`\
+    \ \u2014 pre-existing and untouched by this PR; do not re-extract or port it as\
+    \ the target."
+  - "The `SGLANG_OPT_USE_FUSED_HASH_TOPK` env-flag gating in `DeepseekV4TopK.forward`\
+    \ \u2014 a feature toggle, not a kernel."
+  - "The `num_tokens == 0` early-return and the `assert scoring_func == 'sqrtsoftplus'`\
+    \ guard in `hash_topk_triton` \u2014 edge-case handling, not a benchmarkable path."
+  - "The `BLOCK_K` / `num_warps=1` launch-config choices \u2014 tuning micro-variations\
+    \ of the same kernel, i.e. workloads rather than separate variants."
+  - Unrelated `deepseek_v4.py` helpers present in the file but not modified (`topk_transform_512`,
+    `CompressorPrefillPlan`, `compress_plan`, `compress_forward`).
+architecture: sm70+
+task_format: 1
