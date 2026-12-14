@@ -1,4 +1,4 @@
-# swe-kernel-bench (published) — bench-v5
+# swe-kernel-bench — 0.1.1
 
 Published: 2026-12-14
 Entries: 160 (11 tagged `challenging`)

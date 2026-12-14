@@ -6,7 +6,7 @@ Notable changes to the project are recorded here.
 
 ## 0.1.1 - 2026-12-14
 
-- Published task release `bench-v5` with the same 160 tasks and task revisions.
+- Published package `0.1.1` with the same 160 tasks and task revisions.
 - Retained only each workload's paper-selected source baseline and matching
   statistics and samples, preserving gold measurements and paper speedups.
 - Documented the distinction between original admission measurements and the
@@ -14,7 +14,7 @@ Notable changes to the project are recorded here.
 
 ## 0.1.0
 
-- Added the task-loader package and the `bench-v4` release of 160 tasks,
+- Added the task-loader package and the initial release of 160 tasks,
   including metadata, source and target implementations, workload definitions,
   and reference results.
 - Added the reference timing reader, package CPU tests, and Travis configuration.

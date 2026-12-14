@@ -1,6 +1,7 @@
-# Task release bench-v5
+# Release 0.1.1
 
-This release contains the same 160 tasks and task revisions as `bench-v4`.
+This release contains the same 160 tasks and task revisions as
+[0.1.0](https://github.com/IBM/swe-kernel-bench/releases/tag/v0.1.0).
 It retains only each workload's paper-selected source baseline and its matching
 statistics and samples. Gold measurements, correctness, provenance and paper
 speedups are unchanged. Task IDs and revisions are listed in the
@@ -18,7 +19,7 @@ The release contains the paper's 160 tasks and recorded reference measurements.
 Those references reproduce the paper's 1.77× median and 3.19× geometric-mean
 gold speedup. In the paper snapshot, 147 tasks have reference gold speedups of at least 1.0×
 and 13 are below it. All 13 had qualifying full H100 runs in the original admission
-snapshot (`bench-v3`, September 25, 2026), under the same source-baseline policy.
+snapshot from September 25, 2026, under the same source-baseline policy.
 
 | Task ID | Original admission speedup | Paper reference speedup |
 | --- | ---: | ---: |

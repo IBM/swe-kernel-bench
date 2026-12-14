@@ -61,7 +61,7 @@ def snapshot_release(task_root: Path, release_root: Path, manifest: ReleaseManif
 
 @pytest.fixture
 def previous_repo(task_root: Path, tmp_path: Path) -> TaskRepo:
-    manifest = TaskRepo(task_root).create_manifest("bench-v4", None)
+    manifest = TaskRepo(task_root).create_manifest("v0.1.0", None)
     return snapshot_release(task_root, tmp_path / "previous-release", manifest)
 
 
@@ -122,7 +122,7 @@ def test_baseline_collection_preserves_task_version(
     previous_hash = previous_repo.get_task(str(task.id)).content_hash()
     task.metadata.source_compile_modes = source_compile_modes
 
-    next_manifest = ReleaseManifest.build([task], "bench-v5", previous_repo)
+    next_manifest = ReleaseManifest.build([task], "v0.1.1", previous_repo)
 
     assert next_manifest.get_task(str(task.id)) == previous_task_version
     assert task.content_hash() == previous_hash
@@ -159,7 +159,7 @@ def test_manifest_revisions_track_changes_and_additions_once(
     initial_version = first_release.get_task(task.id)
     assert initial_version.revision == 1
 
-    unchanged_release = ReleaseManifest.build([task], "bench-v5", previous_repo)
+    unchanged_release = ReleaseManifest.build([task], "v0.1.1", previous_repo)
     unchanged_version = unchanged_release.get_task(task.id)
     assert unchanged_version == initial_version
     unchanged_repo = snapshot_release(task_root, tmp_path / "unchanged-release", unchanged_release)
@@ -168,8 +168,8 @@ def test_manifest_revisions_track_changes_and_additions_once(
     added_directory = task_root / "owner_repo/42/e1"
     shutil.copytree(task.id.dir, added_directory)
     tasks = TaskRepo(task_root).tasks
-    changed_release = ReleaseManifest.build(tasks, "bench-v6", unchanged_repo)
-    repeated_release = ReleaseManifest.build(tasks, "bench-v6", unchanged_repo)
+    changed_release = ReleaseManifest.build(tasks, "v0.1.2", unchanged_repo)
+    repeated_release = ReleaseManifest.build(tasks, "v0.1.2", unchanged_repo)
     changed_version = changed_release.get_task(task.id)
     added_version = changed_release.get_task("owner_repo/42/e1")
 
@@ -182,14 +182,14 @@ def test_manifest_revisions_track_changes_and_additions_once(
 def test_manifest_stores_only_release_and_task_revisions(task: Task, task_root: Path, tmp_path: Path):
     original_metadata = task.metadata.model_dump(exclude_unset=True)
     original_metadata_bytes = task.id.metadata_file.read_bytes()
-    manifest = TaskRepo(task_root).create_manifest("bench-v4", None)
+    manifest = TaskRepo(task_root).create_manifest("v0.1.0", None)
     manifest_path = tmp_path / "manifest.json"
 
     manifest.write(manifest_path)
 
     assert json.loads(manifest_path.read_text()) == {
         "manifest_format": 1,
-        "version": "bench-v4",
+        "version": "v0.1.0",
         "entries": [{"entry_id": "owner_repo/42/e0", "revision": 1}],
     }
     assert task.metadata.model_dump(exclude_unset=True) == original_metadata
@@ -201,9 +201,9 @@ def test_repo_manifest_is_sorted_and_repeatable(task: Task, task_root: Path, tmp
     for task_index in (2, 10):
         shutil.copytree(task.id.dir, task_root / f"owner_repo/42/e{task_index}")
     task_repo = TaskRepo(task_root)
-    manifest = task_repo.create_manifest("bench-v4", None)
+    manifest = task_repo.create_manifest("v0.1.0", None)
     manifest_from_reversed_tasks = ReleaseManifest.build(
-        reversed(task_repo.tasks), "bench-v4", None
+        reversed(task_repo.tasks), "v0.1.0", None
     )
     manifest_path = tmp_path / "manifest.json"
     manifest.write(manifest_path)
@@ -216,7 +216,7 @@ def test_repo_manifest_is_sorted_and_repeatable(task: Task, task_root: Path, tmp
 
 
 def test_same_release_regeneration_is_idempotent(task: Task, previous_repo: TaskRepo):
-    repeated = ReleaseManifest.build([task], "bench-v4", previous_repo)
+    repeated = ReleaseManifest.build([task], "v0.1.0", previous_repo)
 
     assert repeated.model_dump() == previous_repo.get_manifest().model_dump()
 
@@ -237,14 +237,14 @@ def test_same_release_rejects_content_changes(
         shutil.rmtree(task.id.dir)
 
     with pytest.raises(ValueError):
-        ReleaseManifest.build(TaskRepo(task_root).tasks, "bench-v4", previous_repo)
+        ReleaseManifest.build(TaskRepo(task_root).tasks, "v0.1.0", previous_repo)
 
 
 def test_manifest_rejects_duplicate_ids_and_dropped_history(task: Task, previous_repo: TaskRepo):
     with pytest.raises(ValueError):
-        ReleaseManifest.build([task, task], "bench-v4", None)
+        ReleaseManifest.build([task, task], "v0.1.0", None)
     with pytest.raises(ValueError):
-        ReleaseManifest.build([], "bench-v5", previous_repo)
+        ReleaseManifest.build([], "v0.1.1", previous_repo)
     with pytest.raises(ValueError):
         previous_repo.get_manifest().get_task("owner_repo/42/e1")
 
@@ -270,11 +270,11 @@ def test_release_task_requires_nonempty_id():
 
 
 @pytest.mark.parametrize("manifest_text", [
-    "{", "[]", '{"version": "bench-v3", "entries": []}',
-    '{"manifest_format": 2, "version": "bench-v4", "entries": []}',
-    '{"manifest_format": true, "version": "bench-v4", "entries": []}',
+    "{", "[]", '{"version": "v0.0.0", "entries": []}',
+    '{"manifest_format": 2, "version": "v0.1.0", "entries": []}',
+    '{"manifest_format": true, "version": "v0.1.0", "entries": []}',
     '{"manifest_format": 1, "version": "", "entries": []}',
-    '{"manifest_format": 1, "version": "bench-v4", "entries": [{"entry_id": "owner_repo/42/e0"}]}',
+    '{"manifest_format": 1, "version": "v0.1.0", "entries": [{"entry_id": "owner_repo/42/e0"}]}',
 ])
 def test_manifest_read_rejects_malformed_or_unversioned_data(tmp_path: Path, manifest_text: str):
     manifest_path = tmp_path / "manifest.json"
@@ -285,7 +285,7 @@ def test_manifest_read_rejects_malformed_or_unversioned_data(tmp_path: Path, man
 
 
 def test_manifest_read_rejects_duplicate_entries(task: Task, tmp_path: Path):
-    manifest = ReleaseManifest.build([task], "bench-v4", None)
+    manifest = ReleaseManifest.build([task], "v0.1.0", None)
     manifest_payload = manifest.model_dump()
     manifest_payload["entries"].append(dict(manifest_payload["entries"][0]))
     manifest_path = tmp_path / "manifest.json"
@@ -297,7 +297,7 @@ def test_manifest_read_rejects_duplicate_entries(task: Task, tmp_path: Path):
 
 @pytest.mark.parametrize("extra_field", ["content_hash", "added_in", "revised_in"])
 def test_manifest_read_rejects_derived_task_fields(task: Task, tmp_path: Path, extra_field: str):
-    manifest_payload = ReleaseManifest.build([task], "bench-v4", None).model_dump()
+    manifest_payload = ReleaseManifest.build([task], "v0.1.0", None).model_dump()
     manifest_payload["entries"][0][extra_field] = "derived value"
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest_payload))
@@ -309,7 +309,7 @@ def test_manifest_read_rejects_derived_task_fields(task: Task, tmp_path: Path, e
 def test_get_manifest_reads_standard_release_path(previous_repo: TaskRepo):
     manifest = previous_repo.get_manifest()
 
-    assert manifest.version == "bench-v4"
+    assert manifest.version == "v0.1.0"
     assert manifest.get_task("owner_repo/42/e0").revision == 1
 
 
@@ -332,17 +332,17 @@ def test_previous_release_roster_must_match_its_task_files(
     with pytest.raises(ValueError, match="does not match"):
         invalid_previous_repo.get_manifest()
     with pytest.raises(ValueError, match="does not match"):
-        ReleaseManifest.build([task], "bench-v5", invalid_previous_repo)
+        ReleaseManifest.build([task], "v0.1.1", invalid_previous_repo)
 
 
 def test_changelog_records_initial_revisions(task: Task, tmp_path: Path):
-    manifest = ReleaseManifest.build([task], "bench-v4", None)
+    manifest = ReleaseManifest.build([task], "v0.1.0", None)
     changelog_path = tmp_path / "CHANGELOG.md"
 
     manifest.write_changelog(changelog_path, None)
 
     changelog = changelog_path.read_text()
-    assert "## bench-v4" in changelog.splitlines()
+    assert "## v0.1.0" in changelog.splitlines()
     assert "| owner_repo/42/e0 | 1 |" in changelog.splitlines()
     assert "content_hash" not in changelog
     assert "added_in" not in changelog
@@ -350,32 +350,32 @@ def test_changelog_records_initial_revisions(task: Task, tmp_path: Path):
 
 
 def test_changelog_render_is_read_only(task: Task, tmp_path: Path):
-    manifest = ReleaseManifest.build([task], "bench-v4", None)
+    manifest = ReleaseManifest.build([task], "v0.1.0", None)
     changelog_path = tmp_path / "CHANGELOG.md"
 
     changelog = manifest.changelog_content(changelog_path, None)
 
-    assert "## bench-v4" in changelog.splitlines()
+    assert "## v0.1.0" in changelog.splitlines()
     assert "| owner_repo/42/e0 | 1 |" in changelog.splitlines()
     assert not changelog_path.exists()
 
 
 def test_changelog_appends_only_added_and_revised_tasks(task: Task, task_root: Path, tmp_path: Path):
     shutil.copytree(task.id.dir, task_root / "owner_repo/42/e1")
-    previous_manifest = TaskRepo(task_root).create_manifest("bench-v4", None)
+    previous_manifest = TaskRepo(task_root).create_manifest("v0.1.0", None)
     previous_release = snapshot_release(task_root, tmp_path / "prior-release", previous_manifest)
     changelog_path = tmp_path / "CHANGELOG.md"
     previous_manifest.write_changelog(changelog_path, None)
     original_changelog = changelog_path.read_text()
     task.target_file.write_text(task.target_file.read_text() + "\n# revised gold\n")
     shutil.copytree(task.id.dir, task_root / "owner_repo/42/e2")
-    next_manifest = TaskRepo(task_root).create_manifest("bench-v5", previous_release)
+    next_manifest = TaskRepo(task_root).create_manifest("v0.1.1", previous_release)
 
     next_manifest.write_changelog(changelog_path, previous_manifest)
 
     changelog = changelog_path.read_text()
     assert changelog.startswith(original_changelog)
-    next_section = changelog.split("## bench-v5\n", 1)[1]
+    next_section = changelog.split("## v0.1.1\n", 1)[1]
     assert "| owner_repo/42/e0 | 2 |" in next_section.splitlines()
     assert "| owner_repo/42/e2 | 1 |" in next_section.splitlines()
     assert "owner_repo/42/e1" not in next_section
@@ -386,12 +386,12 @@ def test_changelog_marks_release_with_unchanged_tasks(task: Task, previous_repo:
     previous_manifest = previous_repo.get_manifest()
     changelog_path = tmp_path / "CHANGELOG.md"
     previous_manifest.write_changelog(changelog_path, None)
-    next_manifest = ReleaseManifest.build([task], "bench-v5", previous_repo)
+    next_manifest = ReleaseManifest.build([task], "v0.1.1", previous_repo)
 
     next_manifest.write_changelog(changelog_path, previous_manifest)
 
     changelog = changelog_path.read_text()
-    assert "No task revisions changed." in changelog.split("## bench-v5\n", 1)[1]
+    assert "No task revisions changed." in changelog.split("## v0.1.1\n", 1)[1]
     assert changelog.count("owner_repo/42/e0") == 1
 
 
@@ -400,7 +400,7 @@ def test_changelog_same_release_regeneration_is_idempotent(task: Task, previous_
     changelog_path = tmp_path / "CHANGELOG.md"
     previous_manifest.write_changelog(changelog_path, None)
     original_changelog = changelog_path.read_bytes()
-    repeated_manifest = ReleaseManifest.build([task], "bench-v4", previous_repo)
+    repeated_manifest = ReleaseManifest.build([task], "v0.1.0", previous_repo)
 
     repeated_manifest.write_changelog(changelog_path, previous_manifest)
 
@@ -408,7 +408,7 @@ def test_changelog_same_release_regeneration_is_idempotent(task: Task, previous_
 
 
 def test_changelog_same_release_requires_recorded_heading(task: Task, tmp_path: Path):
-    manifest = ReleaseManifest.build([task], "bench-v4", None)
+    manifest = ReleaseManifest.build([task], "v0.1.0", None)
     changelog_path = tmp_path / "CHANGELOG.md"
 
     with pytest.raises(ValueError, match="Previous release is missing"):
@@ -422,7 +422,7 @@ def test_changelog_requires_previous_history_before_appending(
     task: Task, previous_repo: TaskRepo, tmp_path: Path, existing_content: str | None,
 ):
     previous_manifest = previous_repo.get_manifest()
-    next_manifest = ReleaseManifest.build([task], "bench-v5", previous_repo)
+    next_manifest = ReleaseManifest.build([task], "v0.1.1", previous_repo)
     changelog_path = tmp_path / "CHANGELOG.md"
     if existing_content is not None:
         changelog_path.write_text(existing_content)
@@ -437,13 +437,13 @@ def test_changelog_requires_previous_history_before_appending(
 
 
 def test_changelog_rejects_conflicting_same_release(task: Task, tmp_path: Path):
-    previous_manifest = ReleaseManifest.build([task], "bench-v4", None)
+    previous_manifest = ReleaseManifest.build([task], "v0.1.0", None)
     changelog_path = tmp_path / "CHANGELOG.md"
     previous_manifest.write_changelog(changelog_path, None)
     original_changelog = changelog_path.read_bytes()
     conflicting_manifest = ReleaseManifest.model_validate({
         "manifest_format": 1,
-        "version": "bench-v4",
+        "version": "v0.1.0",
         "entries": [{"entry_id": "owner_repo/42/e0", "revision": 2}],
     })
 
@@ -454,7 +454,7 @@ def test_changelog_rejects_conflicting_same_release(task: Task, tmp_path: Path):
 
 
 def test_changelog_rejects_duplicate_release_heading(task: Task, tmp_path: Path):
-    manifest = ReleaseManifest.build([task], "bench-v4", None)
+    manifest = ReleaseManifest.build([task], "v0.1.0", None)
     changelog_path = tmp_path / "CHANGELOG.md"
     manifest.write_changelog(changelog_path, None)
     original_changelog = changelog_path.read_bytes()
@@ -488,8 +488,8 @@ from swe_kernel_bench.release_manifest import ReleaseManifest
 
 task_repo = TaskRepo(sys.argv[2])
 previous_repo = TaskRepo(sys.argv[4])
-assert previous_repo.get_manifest().version == "bench-v4"
-manifest = task_repo.create_manifest("bench-v5", previous_repo)
+assert previous_repo.get_manifest().version == "v0.1.0"
+manifest = task_repo.create_manifest("v0.1.1", previous_repo)
 manifest.write(sys.argv[3])
 loaded_manifest = ReleaseManifest.read(sys.argv[3])
 assert loaded_manifest.get_task(task_repo.tasks[0].id).revision == 1
