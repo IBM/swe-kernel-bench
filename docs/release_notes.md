@@ -1,7 +1,6 @@
 # Release 0.1.1
 
-This release contains the same 160 tasks and task revisions as
-[0.1.0](https://github.com/IBM/swe-kernel-bench/releases/tag/v0.1.0).
+This release contains 160 tasks and their recorded revisions.
 It retains only each workload's paper-selected source baseline and its matching
 statistics and samples. Gold measurements, correctness, provenance and paper
 speedups are unchanged. Task IDs and revisions are listed in the

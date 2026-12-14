@@ -1,6 +1,6 @@
 # Release changelog
 
-## v0.1.0
+## v0.1.1
 
 | Task ID | Revision |
 | --- | --- |
@@ -164,7 +164,3 @@
 | vllm-project_vllm/7386/e1 | 1 |
 | vllm-project_vllm/8248/e1 | 1 |
 | vllm-project_vllm/9857/e0 | 1 |
-
-## v0.1.1
-
-No task revisions changed.
