@@ -2,7 +2,7 @@
 
 SWE-KERNEL-BENCH contains 160 GPU kernel optimization tasks derived from
 real-world open-source pull requests, together with their reference timings.
-The embedded task release is `bench-v5`.
+The package version is `0.1.1`.
 See the [release notes](docs/release_notes.md) for the accepted reference limitations.
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
