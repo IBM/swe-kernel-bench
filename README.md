@@ -2,7 +2,7 @@
 
 SWE-KERNEL-BENCH contains 160 GPU kernel optimization tasks derived from
 real-world open-source pull requests, together with their reference timings.
-The embedded task release is `bench-v4`.
+The embedded task release is `bench-v5`.
 See the [release notes](docs/release_notes.md) for the accepted reference limitations.
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
@@ -48,11 +48,22 @@ if run is not None:
         print(workload.workload, workload.source_baseline_ms, workload.target_ms, workload.correct)
 ```
 
-`task.get_evaluation()` returns a `TaskEvaluation` containing the recorded
-baseline names and timings, target timings, correctness verdicts, timing statistics,
-and measurement provenance. Use `TaskEvaluation.load(path)` to read a reference file
-directly. Baseline selection, speedup analysis, solution results and result recording
-belong to the harness.
+`task.get_evaluation()` returns a `TaskEvaluation` containing source and target
+timings, correctness verdicts, timing statistics and measurement provenance.
+Each workload includes only the source baseline used for paper scoring: default
+`torch.compile` for PyTorch sources, with the direct timing as fallback when
+compilation has no timing; other sources use the direct timing. The baseline keeps
+its recorded name (`direct` or `eager` for an uncompiled source) and matching
+statistics, including timing samples. Target measurements are retained unchanged.
+
+Use `TaskEvaluation.load(path)` to read a reference file directly. Speedup analysis,
+solution results and result recording belong to the harness.
+
+The reference measurements reproduce the paper's gold-speedup statistics for all
+160 tasks. Tasks were selected using earlier measurements that satisfied the
+admission threshold of 1×. Thirteen tasks have gold speedups below 1× in the later
+reference measurements used by the paper; they remain included to preserve its
+160-task cohort.
 
 ## Tests
 

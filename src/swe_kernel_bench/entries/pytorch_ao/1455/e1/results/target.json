@@ -22,10 +22,7 @@
         {
           "workload": "shape32x32_bf16",
           "source_baseline_ms": {
-            "eager": 0.017568,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 0.017568
           },
           "source_baseline_stats": {
             "eager": {
@@ -137,10 +134,7 @@
                 0.026048,
                 0.038944
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -271,10 +265,7 @@
         {
           "workload": "shape512x512_bf16",
           "source_baseline_ms": {
-            "eager": 1.2655,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 1.2655
           },
           "source_baseline_stats": {
             "eager": {
@@ -386,10 +377,7 @@
                 1.2671,
                 1.2671
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -520,10 +508,7 @@
         {
           "workload": "shape16x4096_bf16",
           "source_baseline_ms": {
-            "eager": 0.32557,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 0.32557
           },
           "source_baseline_stats": {
             "eager": {
@@ -635,10 +620,7 @@
                 0.32672,
                 0.59834
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -769,10 +751,7 @@
         {
           "workload": "shape16x4096_fp32",
           "source_baseline_ms": {
-            "eager": 0.32598,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 0.32598
           },
           "source_baseline_stats": {
             "eager": {
@@ -884,10 +863,7 @@
                 0.32698,
                 0.32698
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1018,10 +994,7 @@
         {
           "workload": "shape256x4096_bf16",
           "source_baseline_ms": {
-            "eager": 5.034,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 5.034
           },
           "source_baseline_stats": {
             "eager": {
@@ -1133,10 +1106,7 @@
                 5.0354,
                 5.0355
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1267,10 +1237,7 @@
         {
           "workload": "shape256x4096_fp32",
           "source_baseline_ms": {
-            "eager": 5.0337,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 5.0337
           },
           "source_baseline_stats": {
             "eager": {
@@ -1382,10 +1349,7 @@
                 5.0355,
                 5.0356
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1516,10 +1480,7 @@
         {
           "workload": "shape4096x4096_bf16",
           "source_baseline_ms": {
-            "eager": 85.636,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 85.636
           },
           "source_baseline_stats": {
             "eager": {
@@ -1631,10 +1592,7 @@
                 86.708,
                 87.329
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1765,10 +1723,7 @@
         {
           "workload": "shape4096x4096_fp32",
           "source_baseline_ms": {
-            "eager": 91.471,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 91.471
           },
           "source_baseline_stats": {
             "eager": {
@@ -1880,10 +1835,7 @@
                 92.562,
                 92.583
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -2014,10 +1966,7 @@
         {
           "workload": "shape65536x4096_bf16",
           "source_baseline_ms": {
-            "eager": 1540.3,
-            "compile_default": null,
-            "compile_max_autotune": null,
-            "compile_max_autotune_no_cudagraphs": null
+            "eager": 1540.3
           },
           "source_baseline_stats": {
             "eager": {
@@ -2129,10 +2078,7 @@
                 1544.3,
                 1544.3
               ]
-            },
-            "compile_default": {},
-            "compile_max_autotune": {},
-            "compile_max_autotune_no_cudagraphs": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,

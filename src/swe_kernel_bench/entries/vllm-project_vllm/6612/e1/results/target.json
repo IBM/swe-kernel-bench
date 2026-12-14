@@ -22,8 +22,7 @@
         {
           "workload": "k128_n64_b4",
           "source_baseline_ms": {
-            "direct": 0.39325,
-            "compile_default": null
+            "direct": 0.39325
           },
           "source_baseline_stats": {
             "direct": {
@@ -135,8 +134,7 @@
                 0.64461,
                 0.66563
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -267,8 +265,7 @@
         {
           "workload": "k128_n64_b8",
           "source_baseline_ms": {
-            "direct": 0.38394,
-            "compile_default": null
+            "direct": 0.38394
           },
           "source_baseline_stats": {
             "direct": {
@@ -380,8 +377,7 @@
                 0.64707,
                 0.64928
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -512,8 +508,7 @@
         {
           "workload": "k1024_n256_b4",
           "source_baseline_ms": {
-            "direct": 0.99885,
-            "compile_default": null
+            "direct": 0.99885
           },
           "source_baseline_stats": {
             "direct": {
@@ -625,8 +620,7 @@
                 1.0266,
                 1.2341
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -757,8 +751,7 @@
         {
           "workload": "k1024_n256_b8",
           "source_baseline_ms": {
-            "direct": 0.96691,
-            "compile_default": null
+            "direct": 0.96691
           },
           "source_baseline_stats": {
             "direct": {
@@ -870,8 +863,7 @@
                 1.0086,
                 1.1079
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1002,8 +994,7 @@
         {
           "workload": "k640_n896_b4",
           "source_baseline_ms": {
-            "direct": 1.7475,
-            "compile_default": null
+            "direct": 1.7475
           },
           "source_baseline_stats": {
             "direct": {
@@ -1115,8 +1106,7 @@
                 1.8746,
                 1.9554
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1247,8 +1237,7 @@
         {
           "workload": "k8576_n1088_b4",
           "source_baseline_ms": {
-            "direct": 39.452,
-            "compile_default": null
+            "direct": 39.452
           },
           "source_baseline_stats": {
             "direct": {
@@ -1360,8 +1349,7 @@
                 40.804,
                 42.944
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1492,8 +1480,7 @@
         {
           "workload": "k8576_n1088_b8",
           "source_baseline_ms": {
-            "direct": 39.106,
-            "compile_default": null
+            "direct": 39.106
           },
           "source_baseline_stats": {
             "direct": {
@@ -1605,8 +1592,7 @@
                 40.395,
                 40.74
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1737,8 +1723,7 @@
         {
           "workload": "k1664_n9472_b4",
           "source_baseline_ms": {
-            "direct": 76.67,
-            "compile_default": null
+            "direct": 76.67
           },
           "source_baseline_stats": {
             "direct": {
@@ -1850,8 +1835,7 @@
                 78.885,
                 79.411
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,
@@ -1982,8 +1966,7 @@
         {
           "workload": "k1408_n3328_b4",
           "source_baseline_ms": {
-            "direct": 13.447,
-            "compile_default": null
+            "direct": 13.447
           },
           "source_baseline_stats": {
             "direct": {
@@ -2095,8 +2078,7 @@
                 16.382,
                 16.397
               ]
-            },
-            "compile_default": {}
+            }
           },
           "max_abs_error": 0.0,
           "mean_abs_error": 0.0,

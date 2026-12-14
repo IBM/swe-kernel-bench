@@ -1,6 +1,6 @@
 [project]
 name = "swe-kernel-bench"
-version = "0.1.0"
+version = "0.1.1"
 description = "Benchmark task loading and release manifests"
 readme = "README.md"
 requires-python = ">=3.10"

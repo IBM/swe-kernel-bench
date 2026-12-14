@@ -1,6 +1,6 @@
 {
   "manifest_format": 1,
-  "version": "bench-v4",
+  "version": "bench-v5",
   "entries": [
     {
       "entry_id": "NVIDIA_TensorRT-LLM/11662/e0",

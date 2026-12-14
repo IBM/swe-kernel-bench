@@ -4,6 +4,14 @@ Notable changes to the project are recorded here.
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-14
+
+- Published task release `bench-v5` with the same 160 tasks and task revisions.
+- Retained only each workload's paper-selected source baseline and matching
+  statistics and samples, preserving gold measurements and paper speedups.
+- Documented the distinction between original admission measurements and the
+  13 paper reference gold speedups below 1×.
+
 ## 0.1.0
 
 - Added the task-loader package and the `bench-v4` release of 160 tasks,
