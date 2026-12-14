@@ -1,7 +1,9 @@
-# Task release bench-v4
+# Task release bench-v5
 
-This release contains 160 tasks with their recorded source-versus-target reference
-measurements. Task IDs and revisions are listed in the
+This release contains the same 160 tasks and task revisions as `bench-v4`.
+It retains only each workload's paper-selected source baseline and its matching
+statistics and samples. Gold measurements, correctness, provenance and paper
+speedups are unchanged. Task IDs and revisions are listed in the
 [manifest](../src/swe_kernel_bench/entries/manifest.json). The fixed task cohort
 includes tasks whose recorded speedup is below 1.0; membership does not change
 when a timing crosses that threshold.
@@ -14,8 +16,8 @@ update the reference results while preserving that cohort.
 
 The release contains the paper's 160 tasks and recorded reference measurements.
 Those references reproduce the paper's 1.77× median and 3.19× geometric-mean
-gold speedup. In the paper snapshot, 147 tasks meet the admission threshold and
-13 are below it. All 13 had qualifying full H100 runs in the original admission
+gold speedup. In the paper snapshot, 147 tasks have reference gold speedups of at least 1.0×
+and 13 are below it. All 13 had qualifying full H100 runs in the original admission
 snapshot (`bench-v3`, September 25, 2026), under the same source-baseline policy.
 
 | Task ID | Original admission speedup | Paper reference speedup |

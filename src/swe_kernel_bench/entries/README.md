@@ -1,6 +1,6 @@
-# swe-kernel-bench (published) — bench-v4
+# swe-kernel-bench (published) — bench-v5
 
-Published: 2026-12-06
+Published: 2026-12-14
 Entries: 160 (11 tagged `challenging`)
 Measured on: h100, against the `compile_default` source baseline
 
