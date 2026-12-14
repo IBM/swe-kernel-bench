@@ -4,6 +4,8 @@ Notable changes to the project are recorded here.
 
 ## Unreleased
 
+- Run the CPU test suite on pull requests and pushes to `main` with GitHub Actions.
+
 ## 0.1.1 - 2026-12-14
 
 - Published package `0.1.1` with 160 tasks and their recorded revisions.
@@ -15,7 +17,7 @@ Notable changes to the project are recorded here.
 - Included the task-loader package and 160 tasks,
   including metadata, source and target implementations, workload definitions,
   and reference results.
-- Included the reference timing reader, package CPU tests, and Travis configuration.
+- Included the reference timing reader and package CPU tests.
 - Included package licenses, shared upstream license texts, and repository attribution.
 
 Task revisions are recorded in the [release changelog](src/swe_kernel_bench/entries/CHANGELOG.md)
