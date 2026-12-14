@@ -5,19 +5,17 @@ real-world open-source pull requests, together with their reference timings.
 The package version is `0.1.1`.
 See the [release notes](docs/release_notes.md) for the accepted reference limitations.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run
-these commands from this package directory (the directory containing this README
-and `pyproject.toml`):
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then clone
+the repository and open Python from its root:
 
 ```bash
-uv venv
-uv pip install .
-uv run --no-project python
+git clone https://github.com/IBM/swe-kernel-bench.git
+cd swe-kernel-bench
+uv run python
 ```
 
-This creates a local `.venv`, installs the package and its dependencies, and opens
-Python. `--no-project` uses that environment without syncing an enclosing uv
-workspace. In Python:
+`uv run` creates a local `.venv`, installs the package and its dependencies, and
+opens Python. In Python:
 
 ```python
 from swe_kernel_bench import TaskRepo
@@ -67,15 +65,16 @@ reference measurements used by the paper; they remain included to preserve its
 
 ## Tests
 
-From this package directory, after installing the package and its dependencies:
+From the repository root:
 
 ```bash
-uv pip install pytest numpy torch
-uv run --no-project python -m pytest --tb=short
+uv run --with pytest --with numpy --with torch python -m pytest --tb=short
 ```
 
-The tests use synthetic tasks and CPU tensors. `.travis.yml` installs the package,
-pytest, NumPy, and CPU PyTorch, then runs this suite on Python 3.11.
+The tests use synthetic tasks and CPU tensors. `--with` supplies the test
+dependencies for this command. The [Travis configuration](.travis.yml) runs the
+same suite on Python 3.11 with CPU PyTorch. See [Contributing](CONTRIBUTING.md)
+for the CI prerequisites and how to verify a pull request's test run.
 
 ## Licensing and attribution
 
