@@ -2,26 +2,8 @@
 
 We welcome focused contributions to SWE-KERNEL-BENCH. Follow the installation
 and CPU test instructions in [README.md](README.md) before opening a pull
-request.
-
-## Pull request tests
-
-The [Travis configuration](.travis.yml) runs the package's CPU test suite on
-Python 3.11. The [Travis repository settings](https://app.travis-ci.com/github/IBM/swe-kernel-bench/settings)
-must enable **Build pushed pull requests** and **Build pushed branches**, and
-the repository's account must have an active build-credit allowance.
-
-After opening or updating a pull request, check its GitHub **Checks** page for
-a Travis build associated with the latest commit. Open the build log and confirm
-that `python -m pytest --tb=short` completed successfully. A CodeQL or DCO check
-does not run this test suite.
-
-If no Travis check appears, inspect the [Travis build history](https://app.travis-ci.com/github/IBM/swe-kernel-bench/builds)
-and account credit status. A message that public-repository builds are disabled
-because of insufficient or disabled credits means tests cannot run until the
-account owner resolves the allowance. Once the integration produces a successful
-PR build, a repository administrator can require its reported check in the
-branch protection rules.
+request. The Travis configuration runs the package's CPU test suite on Python 3.11;
+the Travis repository integration must be enabled and have available build credits.
 
 ## Proposing a change
 
