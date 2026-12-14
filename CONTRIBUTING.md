@@ -2,8 +2,9 @@
 
 We welcome focused contributions to SWE-KERNEL-BENCH. Follow the installation
 and CPU test instructions in [README.md](README.md) before opening a pull
-request. The Travis configuration runs the package's CPU test suite on Python 3.11;
-the Travis repository integration must be enabled and have available build credits.
+request. [GitHub Actions](.github/workflows/tests.yml) runs the CPU test suite on
+every pull request and on pushes to `main`, using Python 3.11 and CPU PyTorch.
+Check that **CPU tests (Python 3.11)** passes for your pull request's latest commit.
 
 ## Proposing a change
 

@@ -72,9 +72,10 @@ uv run --with pytest --with numpy --with torch python -m pytest --tb=short
 ```
 
 The tests use synthetic tasks and CPU tensors. `--with` supplies the test
-dependencies for this command. The [Travis configuration](.travis.yml) runs the
-same suite on Python 3.11 with CPU PyTorch. See [Contributing](CONTRIBUTING.md)
-for the CI prerequisites and how to verify a pull request's test run.
+dependencies for this command. [GitHub Actions](.github/workflows/tests.yml)
+runs the same suite on every pull request and on pushes to `main`, using
+Python 3.11 and CPU PyTorch. See [Contributing](CONTRIBUTING.md) for how to
+verify a pull request's test run.
 
 ## Licensing and attribution
 
