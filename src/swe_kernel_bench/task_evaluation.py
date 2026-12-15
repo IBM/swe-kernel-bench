@@ -1,4 +1,8 @@
-"""Read recorded source-versus-target timings without execution or scoring policy."""
+"""Read recorded source-versus-target timings without execution or scoring policy.
+
+Undeclared diagnostic fields survive loading and serialization alongside the
+validated measurement fields.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class MemoryStats(BaseModel):
     """Peak GPU memory measurements in megabytes."""
 
-    model_config = ConfigDict(extra="ignore", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="allow", strict=True, allow_inf_nan=False)
 
     median_peak_mb: float | None = None
     max_peak_mb: float | None = None
@@ -22,7 +26,7 @@ class MemoryStats(BaseModel):
 class TimingStats(BaseModel):
     """Timing measurements in milliseconds; failed measurements may carry only an error."""
 
-    model_config = ConfigDict(extra="ignore", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="allow", strict=True, allow_inf_nan=False)
 
     median: float | None = None
     mean: float | None = None
@@ -38,7 +42,7 @@ class TimingStats(BaseModel):
 class WorkloadBase(BaseModel):
     """Recorded source timings, input state and correctness diagnostics for one workload."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     workload: str | None = None
     source_baseline_ms: dict[str, float | None] = Field(default_factory=dict)
@@ -90,7 +94,7 @@ class SoloWorkload(WorkloadBase):
 class RunBase(BaseModel):
     """Recorded status and measurement provenance for one run."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     status: str = "success"
     timestamp: str | None = None
@@ -119,7 +123,7 @@ class TaskEvaluation(BaseModel):
 
     filename: ClassVar[str] = "results/target.json"
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
     entry: str
     impl: Literal["target"]
     runs: list[SoloRun] = Field(default_factory=list)
