@@ -63,6 +63,16 @@ assert importlib.util.find_spec("swe_kernel_bench.result_policy") is None
 
 def test_reader_preserves_reference_records_without_changing_the_file(tmp_path):
     record = reference_record()
+    record["archive_provenance"] = {"revision": "recorded"}
+    run_record = record["runs"][0]
+    run_record["run_diagnostics"] = {"events": [1, 2]}
+    workload_record = run_record["workloads"][0]
+    workload_record["workload_diagnostics"] = {"launch": "recorded"}
+    statistics = workload_record["target_stats"]
+    statistics["timing_diagnostics"] = {"stream": "recorded"}
+    statistics["memory"] = {
+        "max_peak_mb": 12.0, "allocator_diagnostics": [1, None],
+    }
     result_path = tmp_path / "target.json"
     content = json.dumps(record).encode()
     result_path.write_bytes(content)
@@ -77,6 +87,7 @@ def test_reader_preserves_reference_records_without_changing_the_file(tmp_path):
     assert run.workloads[0].atol == 1e-5
     assert result_path.read_bytes() == content
     assert TaskEvaluation.from_json_bytes(content) == result
+    assert result.model_dump(exclude_unset=True) == record
 
 
 @pytest.mark.parametrize("verdict", [None, False, True])
@@ -103,3 +114,16 @@ def test_latest_run_keeps_its_recorded_failure_status():
 
 def test_empty_reference_has_no_latest_run():
     assert TaskEvaluation(entry="owner_repo/42/e0", impl="target").latest() is None
+
+
+@pytest.mark.parametrize("statistics", [
+    {"median": "2.0"},
+    {"median": float("nan")},
+    {"memory": {"max_peak_mb": float("inf")}},
+])
+def test_preserving_diagnostics_keeps_numeric_validation(statistics):
+    record = reference_record()
+    record["runs"][0]["workloads"][0]["target_stats"] = statistics
+
+    with pytest.raises(ValidationError):
+        TaskEvaluation.from_json_bytes(json.dumps(record).encode())

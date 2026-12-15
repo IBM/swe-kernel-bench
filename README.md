@@ -57,6 +57,9 @@ compilation has no timing; other sources use the direct timing. The baseline kee
 its recorded name (`direct` or `eager` for an uncompiled source) and matching
 statistics, including timing samples. Target measurements are retained unchanged.
 
+The reader preserves undeclared diagnostic fields at every level of the recorded
+history while validating declared measurement fields.
+
 Use `TaskEvaluation.load(path)` to read a reference file directly. Speedup analysis,
 solution results and result recording belong to the harness.
 
