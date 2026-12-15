@@ -5,6 +5,9 @@ real-world open-source pull requests, together with their reference timings.
 The package version is `0.1.1`.
 See the [release notes](docs/release_notes.md) for the accepted reference limitations.
 
+- [SWE-KERNEL-BENCH: A Live Benchmark for GPU Kernel Generation](https://arxiv.org/abs/2612.21630) describes the benchmark design and evaluation.
+- The [benchmarking harness](https://github.com/IBM/swe-kernel-bench-harness) checks correctness and measures GPU performance locally.
+
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then clone
 the repository and open Python from its root:
 
