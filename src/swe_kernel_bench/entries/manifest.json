@@ -1,6 +1,6 @@
 {
   "manifest_format": 1,
-  "version": "v0.1.1",
+  "version": "v0.1.2",
   "entries": [
     {
       "entry_id": "NVIDIA_TensorRT-LLM/11662/e0",

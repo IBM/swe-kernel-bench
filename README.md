@@ -2,7 +2,7 @@
 
 SWE-KERNEL-BENCH contains 160 GPU kernel optimization tasks derived from
 real-world open-source pull requests, together with their reference timings.
-The package version is `0.1.1`.
+The package version is `0.1.2`.
 See the [release notes](docs/release_notes.md) for the accepted reference limitations.
 
 - [SWE-KERNEL-BENCH: A Live Benchmark for GPU Kernel Generation](https://arxiv.org/abs/2612.21630) describes the benchmark design and evaluation.
@@ -68,6 +68,8 @@ The reference measurements reproduce the paper's gold-speedup statistics for all
 admission threshold of 1×. Thirteen tasks have gold speedups below 1× in the later
 reference measurements used by the paper; they remain included to preserve its
 160-task cohort.
+
+Individual studies are documented under [Experiments](docs/experiments/README.md).
 
 ## Tests
 

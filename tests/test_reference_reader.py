@@ -116,6 +116,23 @@ def test_empty_reference_has_no_latest_run():
     assert TaskEvaluation(entry="owner_repo/42/e0", impl="target").latest() is None
 
 
+def test_latest_selects_recorded_device():
+    """GPU filtering must preserve recorded failures and unfiltered H100 access."""
+    record = reference_record()
+    h100_run = record["runs"][0]
+    record["runs"] = [
+        {**h100_run, "metadata": {"gpu": "NVIDIA A100"}},
+        {**h100_run, "metadata": {"gpu": "NVIDIA A100"}, "status": "error"},
+        h100_run,
+    ]
+    evaluation = TaskEvaluation.model_validate(record)
+
+    assert evaluation.latest().gpu == "NVIDIA H100"
+    assert evaluation.latest("NVIDIA A100").succeeded is False
+    assert evaluation.latest("NVIDIA H100") == evaluation.latest()
+    assert evaluation.latest("NVIDIA B200") is None
+
+
 @pytest.mark.parametrize("statistics", [
     {"median": "2.0"},
     {"median": float("nan")},

@@ -1,4 +1,14 @@
-# Release 0.1.1
+# Planned release 0.1.2 (unreleased)
+
+This unreleased version adds A100 source/gold measurements to the existing timing
+histories of 118 of the 119 compatible tasks. All 160 task definitions, task
+revisions, and published H100 reference values are preserved.
+
+See [A100 hardware comparison](experiments/a100.md)
+for GPU-specific access, the original selection snapshot, and a reproducible
+106-task, 95-PR list.
+
+## Reference snapshot retained from 0.1.1
 
 This release contains 160 tasks and their recorded revisions.
 It retains only each workload's paper-selected source baseline and its matching
