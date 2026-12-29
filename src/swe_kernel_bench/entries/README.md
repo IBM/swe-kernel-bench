@@ -1,8 +1,10 @@
-# swe-kernel-bench — 0.1.1
+# swe-kernel-bench — 0.1.2
 
-Published: 2026-12-14
+Original H100 reference release: 2026-12-14
 Entries: 160 (11 tagged `challenging`)
-Measured on: h100, against the `compile_default` source baseline
+Reference measurements: H100 for all 160 tasks; A100 for 118 of 119 compatible tasks.
+The table below retains H100 values. See the [A100 experiment](../../../docs/experiments/a100.md)
+for its selection criteria.
 
 ## Criteria
 

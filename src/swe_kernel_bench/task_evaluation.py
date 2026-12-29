@@ -138,6 +138,10 @@ class TaskEvaluation(BaseModel):
         """Read a task's target.json; paired solution results are outside this reader."""
         return cls.from_json_bytes(Path(path).read_bytes())
 
-    def latest(self) -> SoloRun | None:
-        """Return the last recorded run, including its recorded status."""
-        return self.runs[-1] if self.runs else None
+    def latest(self, gpu: str | None = None) -> SoloRun | None:
+        """Return the last matching run, preserving its recorded status.
+
+        GPU names match the recorded device string.
+        """
+        return next((run for run in reversed(self.runs)
+                     if gpu is None or run.gpu == gpu), None)
